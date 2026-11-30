@@ -62,8 +62,13 @@ class SnapshotTests(unittest.TestCase):
                            item(2,"epic",status="upcoming",start_at=NOW.isoformat(),end_at=(NOW+timedelta(days=3)).isoformat()),
                            item(3,"epic",status="upcoming",start_at=(NOW+timedelta(days=1)).isoformat(),end_at=(NOW+timedelta(days=8)).isoformat())])
         rows=store.load_freebies(self.conn,NOW)
-        self.assertEqual([g["id"] for g in rows["active"]],["epic:2"])
+        self.assertEqual(rows["active"], [])
+        self.assertEqual([g["id"] for g in rows["pending"]], ["epic:2"])
         self.assertEqual([g["id"] for g in rows["upcoming"]],["epic:3"])
+        self.save("epic", [item(2, "epic", start_at=NOW.isoformat(), end_at=(NOW + timedelta(days=3)).isoformat())])
+        rows = store.load_freebies(self.conn, NOW)
+        self.assertEqual([g["id"] for g in rows["active"]], ["epic:2"])
+        self.assertEqual(rows["pending"], [])
     def test_future_timestamp_is_not_trusted(self):
         self.save("steam", [item(1)], NOW+timedelta(hours=1))
         self.assertEqual(store.load_freebies(self.conn, NOW)["active"], [])
@@ -77,8 +82,9 @@ class PresentationTests(unittest.TestCase):
         html=build.build_free_games(self.freebies(),set(),"now",{})
         self.assertIn('<span id="freeActiveSummary">1</span>', html)
         self.assertIn('<span id="freeUpcomingSummary">2</span>', html)
-        self.assertIn('에픽게임즈 1</button>',html)
-        self.assertIn('Steam 0</button>',html)
+        self.assertIn('에픽게임즈 <span class="free-filter-count">지금 1 · 예정 2</span>', html)
+        self.assertIn('Steam <span class="free-filter-count">지금 0 · 예정 0</span>', html)
+        self.assertIn('게임 내 한국어 지원 여부는 상점에서 확인', html)
         active=html.split('<section id="active-free">')[1].split('</section>')[0]
         upcoming=html.split('<section id="upcoming-free">')[1].split('</section>')[0]
         self.assertIn('무료로 받기',active)

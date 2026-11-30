@@ -321,9 +321,10 @@ WISHLIST_JS = """<script>
       var on=saved.has(String(btn.dataset.wishId));
       btn.classList.toggle('on',on);
       btn.setAttribute('aria-pressed',String(on));
-      btn.setAttribute('aria-label',on?'찜 목록에서 삭제':'찜 목록에 추가');
+      var listName=btn.dataset.wishListName || '찜 목록';
+      btn.setAttribute('aria-label',on?listName+'에서 삭제':listName+'에 추가');
       if(btn.dataset.wishText){
-        btn.textContent=on?'♥ 찜함':'♡ 찜하기';
+        btn.textContent=on?'♥ 찜함':btn.dataset.wishText === '1'?'♡ 찜하기':btn.dataset.wishText;
       } else {
         btn.textContent=on?'♥':'♡';
       }
@@ -1598,79 +1599,133 @@ _FREEBIE_STORES = {
 
 FREEBIES_JS = r"""<script>
 (function(){
-  var now = Date.now();
-  document.querySelectorAll('.freebie-card').forEach(function(card){
-    var dl = card.querySelector('.freebie-deadline');
-    if(!dl) return;
-    var tag = card.querySelector('.freebie-tag');
-    var cta = card.querySelector('.freebie-cta');
-    var endMs = parseInt(dl.getAttribute('data-end') || '0', 10) || 0;
-    var startMs = parseInt(dl.getAttribute('data-start') || '0', 10) || 0;
-    var status = dl.getAttribute('data-status') || 'active';
-    var endKst = dl.getAttribute('data-end-kst') || '';
-    var startKst = dl.getAttribute('data-start-kst') || '';
-    if(endMs > 0 && now >= endMs){
-      card.classList.add('is-expired');
-      if(tag){ tag.className = 'freebie-tag is-end'; tag.textContent = '기간 종료'; }
-      dl.textContent = '배포 기간 종료' + (endKst ? ' (' + endKst + ' KST 마감)' : ' · 상점 확인');
-      if(cta) cta.textContent = '상점에서 확인 ↗';
-    } else if(status === 'upcoming'){
-      if(startMs > 0 && now >= startMs && (!endMs || now < endMs)){
-        if(tag){ tag.className = 'freebie-tag is-free'; tag.textContent = '무료 오픈 시작'; }
-        var soon = card.querySelector('.now-soon');
-        if(soon){ soon.className = 'now-free'; soon.textContent = '무료 오픈 (0원 확인)'; }
-        dl.textContent = '지금 무료 오픈 · 상점에서 0원 확인' + (endKst ? ' (~ ' + endKst + ' KST)' : '');
-      } else if(startMs > 0 && now < startMs){
-        var waitMs = startMs - now;
-        var waitLbl = waitMs < 3600000
-          ? Math.max(1, Math.floor(waitMs / 60000)) + '분 뒤 오픈'
-          : (waitMs < 86400000
-            ? Math.floor(waitMs / 3600000) + '시간 뒤 오픈'
-            : 'D-' + Math.floor(waitMs / 86400000) + ' 오픈 예정');
-        dl.textContent = waitLbl + (startKst ? ' · ' + startKst + ' KST' : '');
-      }
-    } else if(endMs > now){
-      var remMs = endMs - now;
-      var remLbl = remMs < 3600000
-        ? Math.max(1, Math.floor(remMs / 60000)) + '분 후 마감'
-        : (remMs < 86400000
-          ? Math.floor(remMs / 3600000) + '시간 후 마감'
-          : Math.floor(remMs / 86400000) + '일 남음');
-      dl.textContent = remLbl + (endKst ? ' · ~ ' + endKst + ' KST' : '');
-    }
+  var cards = Array.from(document.querySelectorAll('.freebie-card')).map(function(card){
+    var deadline = card.querySelector('.freebie-deadline');
+    return {
+      card: card,
+      deadline: deadline,
+      tag: card.querySelector('.freebie-tag'),
+      start: Number(deadline.dataset.start),
+      expires: Number(deadline.dataset.expires),
+      status: card.dataset.status,
+      store: card.dataset.store
+    };
   });
+  var home = document.getElementById('home-freebies');
+  var filter = document.getElementById('freeFilter');
+  var buttons = filter ? Array.from(filter.querySelectorAll('[data-store]')) : [];
+  var lists = filter ? {
+    active: document.getElementById('freeActiveGrid'),
+    upcoming: document.getElementById('freeUpcomingGrid'),
+    pending: document.getElementById('freePendingGrid')
+  } : {};
+  var extra = home ? JSON.parse(home.dataset.freeExtra) : [];
+  var selected = 'all';
+  var timer;
 
-  var filterBar = document.getElementById('freeFilter');
-  if(!filterBar) return;
-  var btns = Array.prototype.slice.call(filterBar.querySelectorAll('.chip[data-store]'));
-  function applyStore(sel){
-    btns.forEach(function(b){
-      b.setAttribute('aria-pressed', b.getAttribute('data-store') === sel ? 'true' : 'false');
-    });
-    [['freeActiveGrid', 'freeActiveCnt', 'freeActiveFilterEmpty', 'freeActiveSummary'],
-     ['freeUpcomingGrid', 'freeUpcomingCnt', 'freeUpcomingEmpty', 'freeUpcomingSummary']].forEach(function(cfg){
-      var grid = document.getElementById(cfg[0]);
-      var cnt = document.getElementById(cfg[1]);
-      var empty = document.getElementById(cfg[2]);
-      var summary = document.getElementById(cfg[3]);
-      var vis = 0;
-      if(grid){
-        grid.querySelectorAll('.freebie-card').forEach(function(c){
-          var show = sel === 'all' || c.getAttribute('data-store') === sel;
-          c.hidden = !show;
-          if(show) vis += 1;
-        });
-      }
-      if(cnt) cnt.textContent = vis + '개';
-      if(summary) summary.textContent = vis;
-      if(empty) empty.hidden = vis > 0;
-    });
+  function setText(el, value){
+    value = String(value);
+    if(el.textContent !== value) el.textContent = value;
   }
-  btns.forEach(function(b){
-    b.addEventListener('click', function(){
-      applyStore(b.getAttribute('data-store') || 'all');
+
+  function stateAt(status, start, expires, now){
+    if(expires && now >= expires) return 'expired';
+    if(status !== 'active' && start) return now >= start ? 'pending' : 'upcoming';
+    return status;
+  }
+
+  function remaining(diff, upcoming){
+    var mins = Math.max(1, Math.floor(diff / 60000));
+    if(mins < 60) return mins + (upcoming ? '분 뒤 오픈' : '분 후 마감');
+    var hours = Math.floor(mins / 60);
+    if(hours < 24) return hours + (upcoming ? '시간 뒤 오픈' : '시간 후 마감');
+    var days = Math.floor(hours / 24);
+    return upcoming ? 'D-' + days + ' 오픈 예정' : days + '일 남음';
+  }
+
+  function refresh(){
+    clearTimeout(timer);
+    var now = Date.now();
+    var next = Infinity;
+    var counts = Object.create(null);
+    ['all', 'epic', 'steam', 'gog'].forEach(function(shop){
+      counts[shop] = {active:0, upcoming:0, pending:0};
+    });
+
+    function count(status, start, expires, shop){
+      var state = stateAt(status, start, expires, now);
+      if(state === 'expired') return state;
+      counts.all[state]++;
+      if(counts[shop]) counts[shop][state]++;
+      if(start > now) next = Math.min(next, start - now);
+      if(expires > now) next = Math.min(next, expires - now);
+      return state;
+    }
+
+    extra.forEach(function(item){ count(item[0], item[1], item[2]); });
+    cards.forEach(function(item){
+      var state = count(item.status, item.start, item.expires, item.store);
+      item.card.hidden = state === 'expired' || (selected !== 'all' && item.store !== selected);
+      if(state === 'expired') return;
+
+      var dl = item.deadline;
+      var endKst = dl.dataset.endKst;
+      var startKst = dl.dataset.startKst;
+      if(state === 'pending'){
+        setText(item.tag, '무료 여부 확인 대기');
+        setText(dl, '시작 시각 경과 · 상점에서 확인' + (startKst ? ' (' + startKst + ' KST)' : ''));
+      } else if(state === 'upcoming'){
+        setText(item.tag, '무료 예정');
+        if(item.start > now){
+          setText(dl, remaining(item.start - now, true) + ' · ' + startKst + ' KST');
+        }
+      } else if(endKst){
+        setText(dl, remaining(item.expires - now, false) + ' · ~ ' + endKst + ' KST');
+      }
+
+      if(lists[state] && item.card.parentElement !== lists[state]) lists[state].append(item.card);
+    });
+
+    var visible = counts[selected];
+    if(home){
+      var heading = visible.active ? '지금 무료 ' + visible.active + '개' :
+        visible.upcoming ? '곧 무료' : '무료 배포 확인 중';
+      setText(home.querySelector('h2'), heading);
+      var upcomingLink = home.querySelector('.home-upcoming');
+      if(upcomingLink){
+        upcomingLink.hidden = !visible.upcoming;
+        setText(upcomingLink, '곧 무료 ' + visible.upcoming + '개 →');
+      }
+      home.hidden = !(visible.active || visible.upcoming || visible.pending);
+      home.parentElement.classList.toggle('has-freebies', !home.hidden);
+    } else if(filter){
+      buttons.forEach(function(button){
+        var shop = button.dataset.store;
+        button.setAttribute('aria-pressed', String(shop === selected));
+        setText(button.querySelector('.free-filter-count'), '지금 ' + counts[shop].active + ' · 예정 ' + counts[shop].upcoming);
+      });
+      setText(document.getElementById('freeActiveCnt'), visible.active + '개');
+      setText(document.getElementById('freeActiveSummary'), visible.active);
+      setText(document.getElementById('freeUpcomingCnt'), visible.upcoming + '개');
+      setText(document.getElementById('freeUpcomingSummary'), visible.upcoming);
+      document.getElementById('freeActiveFilterEmpty').hidden = !!visible.active;
+      document.getElementById('freeUpcomingEmpty').hidden = !!(visible.upcoming || visible.pending);
+      document.getElementById('freePending').hidden = !visible.pending;
+      filter.closest('.free-page').querySelector('.free-layout').classList.toggle(
+        'free-split', visible.active === 1 && !!(visible.upcoming || visible.pending));
+    }
+    if(next < Infinity && !document.hidden) timer = setTimeout(refresh, Math.min(next, 60000));
+  }
+
+  buttons.forEach(function(button){
+    button.addEventListener('click', function(){
+      selected = button.dataset.store;
+      refresh();
     });
   });
+  document.addEventListener('visibilitychange', refresh);
+  window.addEventListener('pageshow', refresh);
+  refresh();
 })();
 </script>"""
 
@@ -1680,6 +1735,14 @@ def _freebie_time_info(iso_raw: str | None) -> tuple[str, int]:
     if dt is None:
         return "", 0
     return dt.astimezone(KST).strftime("%m/%d %H:%M"), int(dt.timestamp() * 1000)
+
+
+def _freebie_expiry(it: dict) -> int:
+    _, end_ms = _freebie_time_info(it.get("end_at"))
+    if end_ms:
+        return end_ms
+    checked = store.parse_utc(it.get("checked_at"))
+    return int((checked + store.FREEBIE_MAX_AGE).timestamp() * 1000) + 1 if checked else 0
 
 
 def epic_sized(url: str, width: int) -> str:
@@ -1693,21 +1756,24 @@ def freebie_card(it: dict, game_ids: set[int], variant: str = "detail", priority
     """홈 요약·현재 상세·예정 목록을 같은 상태/가격 규칙으로 표시한다."""
     st = str(it.get("store") or "")
     meta = _FREEBIE_STORES.get(st, {"label": st.upper(), "cls": ""})
-    status = "upcoming" if it.get("status") == "upcoming" else "active"
+    status = it.get("status") or "active"
     title = str(it.get("title") or "")
     img = epic_sized(str(it.get("image_url") or ""), 960 if variant == "detail" and status == "active" else 320)
     media = small_cover(img, title, "freebie-media", priority)
     start_kst, start_ms = _freebie_time_info(it.get("start_at"))
     end_kst, end_ms = _freebie_time_info(it.get("end_at"))
-    chk_kst, _ = _freebie_time_info(it.get("checked_at"))
-    upcoming = status == "upcoming"
-    deadline = (f"시작 {start_kst} KST" if start_kst else "시작일 상점 확인") if upcoming else (
-        f"{end_kst} KST 마감" if end_kst else "마감일 상점 확인")
+    upcoming = status != "active"
+    if status == "pending":
+        deadline = f"시작 시각 경과 · 상점에서 확인 ({start_kst} KST)" if start_kst else "상점에서 확인"
+    elif upcoming:
+        deadline = f"시작 {start_kst} KST" if start_kst else "시작일 상점 확인"
+    else:
+        deadline = f"{end_kst} KST 마감" if end_kst else "마감일 상점 확인"
     shop = {"epic": "에픽", "steam": "Steam", "gog": "GOG"}.get(st, meta["label"])
     cta = "상점 미리보기 ↗" if upcoming else f"{shop}에서 무료로 받기 ↗"
     if variant == "home" and not upcoming:
         cta = "무료로 받기 ↗"
-    label = "무료 예정" if upcoming else "한시 무료 소장"
+    label = {"pending": "무료 여부 확인 대기", "upcoming": "무료 예정"}.get(status, "한시 무료 소장")
     original = it.get("original_price_text") or ""
     if not original and it.get("original_price") and it.get("currency", "KRW") == "KRW":
         original = f'{it["original_price"]:,}원'
@@ -1715,7 +1781,7 @@ def freebie_card(it: dict, game_ids: set[int], variant: str = "detail", priority
     price = ("" if upcoming else f'<div class="freebie-price">{was}<strong class="now-free">0원</strong></div>')
     info = ""
     if variant == "detail":
-        bits = ["한국어 지원" if it.get("korean") else "한국어 상점 확인"]
+        bits = ["한국어 지원" if it.get("korean") else "게임 내 한국어 지원 여부는 상점에서 확인"]
         if it.get("genres"):
             bits.append(it["genres"])
         if it.get("review_total"):
@@ -1739,7 +1805,7 @@ def freebie_card(it: dict, game_ids: set[int], variant: str = "detail", priority
     <span class="freebie-store"><i class="store-dot {meta['cls']}" aria-hidden="true"></i>{esc(meta['label'])} · <span class="freebie-tag">{label}</span></span>
     <h3 class="freebie-title">{esc(title)}</h3>
     {price}
-    <div class="freebie-deadline" data-status="{status}" data-start="{start_ms}" data-end="{end_ms}" data-start-kst="{esc(start_kst)}" data-end-kst="{esc(end_kst)}" data-checked-kst="{esc(chk_kst)}">{esc(deadline)}</div>
+    <div class="freebie-deadline" data-start="{start_ms}" data-expires="{_freebie_expiry(it)}" data-start-kst="{esc(start_kst)}" data-end-kst="{esc(end_kst)}">{esc(deadline)}</div>
     {action + info if detail else ""}
   </div>
   {"" if detail else action}
@@ -1753,11 +1819,14 @@ def home_freebies_section(freebies: dict | None, game_ids: set[int]) -> str:
     if not active and not upcoming:
         return ""
     selected = active[:3] if active else upcoming[:1]
+    omitted = active[3:] + upcoming if active else upcoming[1:]
+    extra = [[it.get("status") or "active", _freebie_time_info(it.get("start_at"))[1], _freebie_expiry(it)]
+             for it in omitted]
     cards = "".join(freebie_card(it, game_ids, "home", priority=True) for it in selected)
     title = f"지금 무료 {len(active)}개" if active else "곧 무료"
     upcoming_link = (f'<a class="home-upcoming" href="free-games.html#upcoming">곧 무료 {len(upcoming)}개 →</a>'
                      if upcoming else "")
-    return f"""<section id="home-freebies" aria-label="무료 배포">
+    return f"""<section id="home-freebies" aria-label="무료 배포" data-free-extra="{esc(json.dumps(extra))}">
   <div class="home-free-head"><h2>{title}</h2><a href="free-games.html">전체 보기 →</a></div>
   {cards}{upcoming_link}
 </section>"""
@@ -1767,31 +1836,24 @@ def build_free_games(freebies: dict, game_ids: set[int], updated: str, freshness
     """에픽게임즈·Steam·GOG 기간 한정 무료 배포 전용 페이지."""
     active = freebies.get("active") or []
     upcoming = freebies.get("upcoming") or []
+    pending = freebies.get("pending") or []
 
-    cnt_by_store = {s: sum(1 for x in active if x.get("store") == s) for s in ("epic", "steam", "gog")}
-    filter_btns = [
-        f'<button type="button" class="chip" data-store="all" aria-pressed="true">전체 {len(active)}</button>',
-        f'<button type="button" class="chip" data-store="epic" aria-pressed="false"><i class="store-dot s-epic" aria-hidden="true"></i>에픽게임즈 {cnt_by_store["epic"]}</button>',
-        f'<button type="button" class="chip" data-store="steam" aria-pressed="false"><i class="store-dot s-steam" aria-hidden="true"></i>Steam {cnt_by_store["steam"]}</button>',
-        f'<button type="button" class="chip" data-store="gog" aria-pressed="false"><i class="store-dot s-gog" aria-hidden="true"></i>GOG {cnt_by_store["gog"]}</button>',
-    ]
-
-    if active:
-        active_cards = "".join(freebie_card(it, game_ids, priority=i < 2) for i, it in enumerate(active))
-        active_block = (
-            f'<div class="freebie-grid" id="freeActiveGrid">{active_cards}</div>'
-            '<div class="freebie-empty" id="freeActiveFilterEmpty" hidden>'
-            '<p>확인한 범위에서 현재 무료 배포 없음</p>'
-            '</div>'
+    filter_btns = []
+    for shop, label in (("all", "전체"), ("epic", "에픽게임즈"), ("steam", "Steam"), ("gog", "GOG")):
+        all_stores = shop == "all"
+        now_count = sum(all_stores or it.get("store") == shop for it in active)
+        upcoming_count = sum(all_stores or it.get("store") == shop for it in upcoming)
+        dot = "" if all_stores else f'<i class="store-dot s-{shop}" aria-hidden="true"></i>'
+        filter_btns.append(
+            f'<button type="button" class="chip" data-store="{shop}" aria-pressed="{str(all_stores).lower()}">'
+            f'{dot}{label} <span class="free-filter-count">지금 {now_count} · 예정 {upcoming_count}</span></button>'
         )
-    else:
-        active_block = '<div class="freebie-empty" id="freeActiveFilterEmpty"><p>확인한 범위에서 현재 무료 배포 없음</p></div>'
 
-
-    if upcoming:
-        upcoming_cards = "".join(freebie_card(it, game_ids, "upcoming", priority=len(active) <= 1 and i < 2)
-                                 for i, it in enumerate(upcoming))
-        upcoming_block = f"""<section id="upcoming-free">
+    active_cards = "".join(freebie_card(it, game_ids, priority=i < 2) for i, it in enumerate(active))
+    upcoming_cards = "".join(freebie_card(it, game_ids, "upcoming", priority=len(active) <= 1 and i < 2)
+                             for i, it in enumerate(upcoming))
+    pending_cards = "".join(freebie_card(it, game_ids, "upcoming") for it in pending)
+    upcoming_block = f"""<section id="upcoming-free">
   <span id="upcoming" class="anchor-alias" aria-hidden="true"></span>
   <div class="sec-head">
     <h2>🗓️ 곧 무료 예정</h2>
@@ -1799,12 +1861,15 @@ def build_free_games(freebies: dict, game_ids: set[int], updated: str, freshness
   </div>
   <p class="sec-note">공개된 시작 일정입니다. 배포 여부는 시작 후 상점에서 확인하세요.</p>
   <div class="freebie-grid" id="freeUpcomingGrid">{upcoming_cards}</div>
-  <div class="freebie-empty" id="freeUpcomingEmpty" hidden>
+  <div class="freebie-empty" id="freeUpcomingEmpty"{' hidden' if upcoming or pending else ''}>
     <p>선택한 상점에 예정된 무료 배포 정보가 없습니다.</p>
   </div>
+  <div id="freePending"{'' if pending else ' hidden'}>
+    <h3>무료 여부 확인 대기</h3>
+    <p class="sec-note">공개된 시작 시각이 지났습니다. 상점에서 현재 가격을 확인하세요.</p>
+    <div class="freebie-grid" id="freePendingGrid">{pending_cards}</div>
+  </div>
 </section>"""
-    else:
-        upcoming_block = '<section id="upcoming-free"><span id="upcoming" class="anchor-alias" aria-hidden="true"></span><h2>무료 예정 0</h2><p class="sec-note">확인된 예정 배포가 없습니다.</p></section>'
 
     schema = {
         "@context": "https://schema.org",
@@ -1856,13 +1921,16 @@ def build_free_games(freebies: dict, game_ids: set[int], updated: str, freshness
   <p class="free-checked">마지막 확인 (KST) · {checked_line}</p>
 </section>
 
-<div class="free-layout{' free-split' if len(active) == 1 and upcoming else ''}">
+<div class="free-layout{' free-split' if len(active) == 1 and (upcoming or pending) else ''}">
 <section id="active-free">
   <div class="sec-head">
     <h2>🎁 지금 무료로 영구 소장</h2>
     <span class="cnt" id="freeActiveCnt">{len(active)}개</span>
   </div>
-  {active_block}
+  <div class="freebie-grid" id="freeActiveGrid">{active_cards}</div>
+  <div class="freebie-empty" id="freeActiveFilterEmpty"{' hidden' if active else ''}>
+    <p>확인한 범위에서 현재 무료 배포 없음</p>
+  </div>
 </section>
 
 {upcoming_block}
@@ -2835,6 +2903,14 @@ def recent_review_fact(g: dict, now: datetime | None = None) -> str | None:
 
 
 def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict | None = None, recent_drop: dict | None = None) -> str:
+    upcoming = bool(g.get("coming_soon"))
+    rel = str(g.get("release_text") or "").strip()
+    schedule = rel or g.get("release_date") or ""
+    if schedule.lower() in {"", "출시 예정", "출시예정", "발표 예정", "미정", "coming soon", "to be announced", "tba", "tbd"}:
+        schedule = "출시일 미정"
+    elif upcoming:
+        schedule = f"출시 예정 · {schedule}"
+
     if g.get("is_free"):
         price_block = '<span class="big">무료</span>'
     elif g.get("price_final"):
@@ -2844,16 +2920,15 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
         prefix = "" if price_is_fresh(g) else '<span class="price-note">마지막 확인가</span> '
         price_block = f'{prefix}<span class="big">{g["price_final"]:,}원</span>{strike}{pct}'
     else:
-        price_block = (f'<span class="big">'
-                       f'{"출시 전" if g.get("coming_soon") else "가격 미정"}</span>')
+        price_block = "" if upcoming else '<span class="big">가격 미정</span>'
 
+    note = esc(price_note(g))
     facts = []
-    facts.append(("가격 정보 확인", esc(price_note(g)) or "출시 전"))
+    facts.append(("가격 정보 확인", note or "출시 가격은 Steam에서 확인"))
     if g.get("developer"):
         facts.append(("개발사", esc(g["developer"])))
-    if g.get("release_text"):
-        facts.append(("출시", esc(g["release_text"]) +
-                      (" (출시예정)" if g.get("coming_soon") else "")))
+    if upcoming or rel:
+        facts.append(("출시", esc(schedule if upcoming else rel)))
     if g.get("genres"):
         facts.append(("장르", esc(g["genres"])))
     facts.append(("한국어", "지원" if g.get("korean") else "미지원"))
@@ -2896,7 +2971,8 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
             facts.append((label, low))
     fact_rows = "".join(f'<tr><th>{esc(k)}</th><td>{v}</td></tr>' for k, v in facts)
 
-    why = "".join(f"<li>{esc(w)}</li>" for w in (g.get("why") or []))
+    why = "".join(f"<li>{esc(w)}</li>" for w in (g.get("why") or [])
+                  if not upcoming or w not in {"한국어 지원", "아직 출시 전 — 선점 가능"})
     # 합성 점수 대신 근거를 문장으로. 숫자 하나보다 이쪽이 검증 가능하다.
     why_panel = (f"""<div class="panel">
   <h3>이 게임을 고른 이유</h3>
@@ -2970,10 +3046,11 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
   </details>
 </div>"""
 
+    demo_available = bool(g.get("demo_appid") or g.get("app_type") == "demo")
     demo_id = g.get("demo_appid") or g["appid"]
     demo_btn = (f'<a class="btn btn-s" href="https://store.steampowered.com/app/{demo_id}/?cc=kr"'
-                f' target="_blank" rel="noopener">데모 받기</a>'
-                if (g.get("has_demo") or g.get("app_type") == "demo") else "")
+                f' target="_blank" rel="noopener">{"데모 해보기" if upcoming else "데모 받기"}</a>'
+                if (demo_available if upcoming else g.get("has_demo") or g.get("app_type") == "demo") else "")
 
     share_title_js = json.dumps(g['name'], ensure_ascii=False).replace('<', '\\u003c').replace('>', '\\u003e')
     share_text = g['name']
@@ -3246,7 +3323,7 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
         else:
             diff_v = curr_p - low_p
             verdict_pills.append(f'<span class="dv-pill">{low_label}보다 {diff_v:,}원 높음</span>')
-    if g.get("korean"):
+    if not upcoming and g.get("korean"):
         verdict_pills.append('<span class="dv-pill dv-brand">🇰🇷 한국어 공식 지원</span>')
     r_tot_v = g.get("review_total") or g.get("review_count") or 0
     r_pos_v = g.get("review_positive_pct")
@@ -3262,29 +3339,65 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
     # 모바일은 구매 정보가 미디어보다 위라 첫 화면에 게임 그림이 없다. 제목 옆 작은 표지로 보완한다.
     head_thumb = (f'<img class="dhead-thumb" src="{esc(g["header_image"])}" alt="" '
                   f'width="460" height="215" decoding="async">' if g.get("header_image") else "")
+    name_heading = f"<h1>{esc(g['name'])}</h1>"
+    description = esc(g.get("description"))
+    desc_after_actions = f'<p class="desc">{description}</p>'
+    full_description = ""
+    intro_html = ""
+    wish_label = "찜 목록"
+    wish_text = "♡ 찜하기"
+    wish_attrs = 'data-wish-text="1"'
+    price_html = f'<div class="price-now">{price_block}</div><p class="price-note sec-note">{note}</p>' if price_block else ""
+    chips = chips_for(g)
+    if upcoming:
+        language = "한국어 지원" if g.get("korean") else "한국어 미지원"
+        adult = ' · <span class="t adult">성인</span>' if g.get("adult") else ""
+        name_heading = f'<div class="dhead-title">{name_heading}<p class="dhead-meta">{esc(schedule)} · {language}{adult}</p></div>'
+        source = " ".join(str(g.get("description") or "").split())
+        if source:
+            first_sentence = re.match(r"^.{1,140}?[.!?。！？](?=\s|$)", source)
+            end = first_sentence.end() if first_sentence else len(source)
+            truncated = end > 140
+            if truncated:
+                end = source.rfind(" ", 0, 141)
+                if end <= 0:
+                    end = 140
+            intro_html = f'<p class="dhero-intro">{esc(source[:end])}{"…" if truncated else ""}</p>'
+            rest = description if truncated else esc(source[end:].strip())
+            if rest:
+                full_description = f'<div class="panel"><h3>게임 소개</h3><p class="desc">{rest}</p></div>'
+        desc_after_actions = ""
+        wish_label = "GameDil 찜 목록"
+        wish_text = "♡ GameDil에 찜하기"
+        wish_attrs = f'data-wish-text="{wish_text}" data-wish-list-name="{wish_label}"'
+        chips = ""
+        if not hist:
+            chart = ""
     body = f"""
 <a class="back" data-list-return href="./../index.html">← 목록으로</a>
 {LIST_RETURN_DETAIL_JS}
 <div class="dhero detail-hero">
   <div class="detail-buy-info">
-    <div class="dhead">{head_thumb}<h1>{esc(g['name'])}</h1></div>
-    {chips_for(g)}
-    <div class="price-now">{price_block}</div>
-    <p class="price-note sec-note">{esc(price_note(g))}</p>
+    <div class="dhead">{head_thumb}{name_heading}</div>
+    {chips}
+    {intro_html}
+    {price_html}
     {verdict_strip_html}
     <div class="buyrow">
       <a class="btn btn-p" href="https://store.steampowered.com/app/{g['appid']}/?cc=kr"
          target="_blank" rel="noopener">스팀 상점에서 보기</a>
       {demo_btn}
-      <button class="btn btn-s wish-btn" type="button" data-wish-id="{g['appid']}" data-wish-text="1" aria-pressed="false" aria-label="찜 목록에 추가">♡ 찜하기</button>
+      <button class="btn btn-s wish-btn" type="button" data-wish-id="{g['appid']}" {wish_attrs} aria-pressed="false" aria-label="{wish_label}에 추가">{wish_text}</button>
       <button class="btn btn-s share-btn" id="shareBtn" type="button" aria-label="공유">공유</button>
       {compare_btn}
     </div>
-    <p class="desc">{esc(g.get('description'))}</p>
+    {desc_after_actions}
   </div>
   {media_main(g)}
 </div>
 {share_js}
+
+{full_description}
 
 {why_panel}
 
@@ -3314,7 +3427,6 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
         pt = f'{g["name"]} — 출시예정' if g.get("coming_soon") else g["name"]
     # 네이버 유입 대부분이 게임 이름 검색으로 들어온 신작·출시예정 상세다.
     # 검색자가 찾는 출시일·한국어·데모 여부를 제목에서 바로 보이게 한다.
-    rel = str(g.get("release_text") or "").strip()
     rel_fact = (f"출시일 {rel}" if any(ch.isdigit() for ch in rel) else "출시 예정") if g.get("coming_soon") else ""
     if rel_fact:
         pt = f'{g["name"]} — {rel_fact}'

@@ -57,6 +57,28 @@ class DetailSearchTextTest(unittest.TestCase):
         html = build.build_detail(game(1, discount_pct=50, price_final=10000), [], TODAY)
         self.assertIn("<title>G1 — 10,000원 (50% 할인) · 한국어 지원", html)
 
+    def test_upcoming_first_screen_uses_schedule_and_description(self):
+        g = game(1, coming_soon=1, price_final=0, release_text="2027년 1분기",
+                 has_demo=1, demo_appid=2, description="1~4인 협동 게임입니다. 친구들과 병원을 운영하세요.",
+                 why=["한국어 지원", "아직 출시 전 — 선점 가능"])
+        html = build.build_detail(g, [g], TODAY)
+        hero = html.split('class="detail-buy-info">', 1)[1].split('id="shareBtn"', 1)[0]
+        self.assertIn('출시 예정 · 2027년 1분기 · 한국어 지원', hero)
+        self.assertIn('>1~4인 협동 게임입니다.</p>', hero)
+        self.assertLess(hero.index('1~4인 협동'), hero.index('스팀 상점에서 보기'))
+        self.assertIn('>데모 해보기</a>', hero)
+        self.assertIn('/app/2/?cc=kr', hero)
+        self.assertIn('>♡ GameDil에 찜하기</button>', hero)
+        self.assertIn('친구들과 병원을 운영하세요.', html)
+        self.assertNotIn('원화 가격 추이', html)
+        self.assertNotIn('아직 출시 전 — 선점 가능', html)
+
+    def test_upcoming_without_schedule_or_demo_id(self):
+        html = build.build_detail(game(1, coming_soon=1, price_final=0, korean=0,
+                                       release_text="발표 예정", has_demo=1), [], TODAY)
+        self.assertIn('출시일 미정 · 한국어 미지원', html)
+        self.assertNotIn('데모 해보기', html)
+
 
 class FreebieImageTest(unittest.TestCase):
     def test_epic_images_are_resized(self):

@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GameDil 상세 첫 화면 개편 시안</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; color: #182235; background: #eef1f5; font: 16px/1.55 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; word-break: keep-all }
+  main { max-width: 880px; padding: 30px 24px; margin: auto }
+  h1, h2, h3, p, figure, dl, dd { margin: 0 }
+  h1 { font-size: clamp(23px, 4vw, 32px); letter-spacing: -.04em }
+  main > p { color: #465369; margin: 3px 0 20px; font-size: 14px }
+  .pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; align-items: start }
+  h2 { font-size: 16px; margin: 0 0 8px }
+  .panel { background: #101624; color: #f1f4f9; border-radius: 16px; padding: 19px; }
+  .game { display: flex; align-items: center; gap: 12px }
+  .cover { flex: 0 0 104px; height: 48px; border-radius: 6px; background-size: 390px 844px; background-position: -13px -205px }
+  .hospital { background-image: url(01-hospital-mobile.jpg) }
+  .kitchen { background-image: url(02-overcooked-mobile.jpg) }
+  h3 { font-size: clamp(20px, 2.5vw, 26px); line-height: 1.16; letter-spacing: -.035em }
+  .meta, .fine { color: #bdc9db; font-size: 13px }
+  .meta { margin-top: 5px }
+  .lead { font-size: 21px; line-height: 1.38; font-weight: 750; margin: 19px 0 7px; letter-spacing: -.03em }
+  .copy { color: #d7deeb }
+  .price { font-size: 31px; font-weight: 800; line-height: 1.2; margin: 18px 0 4px }
+  dl { background: #1b2536; border-radius: 10px; padding: 10px 13px; margin: 12px 0 }
+  dl div { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 6px }
+  dl div + div { margin-top: 3px }
+  dt { font-size: 13px; color: #cad3e3 }
+  dd { font-weight: 700; font-variant-numeric: tabular-nums }
+  .action { padding: 9px 7px; border-radius: 8px; border: 1px solid #48566c; font-size: 14px; font-weight: 650; text-align: center }
+  .primary { color: #0c1a2b; background: #77b0ff; border-color: #77b0ff; margin: 14px 0 7px }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 7px }
+  .actions span { color: #d5dfed; font-size: 13px }
+  .actions span + span::before { content: "·"; margin-right: 8px; color: #8999ad }
+  .fine { margin-top: 7px }
+  figcaption { margin: 8px 1px 0; font-size: 14px; color: #465369 }
+  @media (max-width: 710px) { main { padding: 20px 14px } .pair { grid-template-columns: 1fr; gap: 20px } }
+</style>
+<main>
+  <h1>게임 상세 첫 화면 개편 시안</h1>
+  <p>11월 30일 공개 정보로 구성한 모바일 본문 예시입니다. 버튼은 배치를 보여주는 견본입니다.</p>
+  <div class="pair">
+    <figure>
+      <h2>출시를 기다리는 게임</h2>
+      <div class="panel">
+        <div class="game"><span class="cover hospital" aria-hidden="true"></span><div><h3>Hospital Hustle</h3><p class="meta">출시일 미정 · 한국어 지원</p></div></div>
+        <p class="lead">1~4인용 대환장 협동 병원 코미디.</p>
+        <p class="copy">친구들과 과부하 걸린 병원을 운영하세요. 밀려드는 환자를 분류하고, 검사하고, 황당한 환자를 진단해 치료하세요.</p>
+        <div class="action primary">Steam 상점에서 보기 ↗</div>
+        <div class="action">♡ GameDil에 찜하기</div>
+        <div class="actions"><span>공유</span><span>비교함에 담기</span></div>
+      </div>
+      <figcaption>인원수와 게임 소개를 버튼 위로 올립니다. 이어서 트레일러와 전체 설명을 읽을 수 있습니다.</figcaption>
+    </figure>
+    <figure>
+      <h2>할인을 기다리는 게임</h2>
+      <div class="panel">
+        <div class="game"><span class="cover kitchen" aria-hidden="true"></span><div><h3>Overcooked! 2</h3><p class="meta">한국어 지원 · 긍정 90% (85,084개)</p></div></div>
+        <p class="price">26,000원</p>
+        <p class="meta">11/30 확인 · 관측 최저보다 19,500원 높음</p>
+        <dl><div><dt>최근 기록된 할인가 · 11/05</dt><dd>8,840원</dd></div><div><dt>63일 관측 최저가</dt><dd>6,500원</dd></div></dl>
+        <div class="action primary">Steam 상점에서 보기 ↗</div>
+        <div class="action">8,840원을 목표가로 설정</div>
+        <p class="fine">이 기기의 찜 목록에 저장합니다. 다음 방문 때 가격을 확인할 수 있어요.</p>
+        <div class="actions"><span>다른 목표가 입력</span><span>찜하기</span><span>공유</span><span>비교</span></div>
+      </div>
+      <figcaption>실제 할인가를 목표가의 출발점으로 씁니다. 가격표, 그래프, 직접 입력 기능은 이어서 이용할 수 있습니다.</figcaption>
+    </figure>
+  </div>
+</main>
+</html>

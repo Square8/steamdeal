@@ -544,6 +544,9 @@ dialog.dmedia-lightbox::backdrop{background:rgba(6,10,18,.84); backdrop-filter:b
 .detail-buy-info .price-now{margin-top:8px}
 .dhead{display:flex; align-items:center; gap:12px}
 .dhead h1{min-width:0}
+.dhead-title{min-width:0; overflow-wrap:anywhere}
+.dhead-meta{margin:3px 0 0; color:var(--ink-2); font-size:13px}
+.dhero-intro{margin:14px 0 0; font-size:18px; font-weight:700; line-height:1.45; overflow-wrap:anywhere}
 .dhead-thumb{display:none}
 .dhero .shot{border-radius:12px; overflow:hidden; border:1px solid var(--line)}
 .dhero h1{
@@ -658,6 +661,7 @@ summary:focus-visible{outline:2px solid var(--brand); outline-offset:2px}
   .hero-price .big{font-size:1.75rem}
   .buyrow .btn{flex:1; justify-content:center}
   .detail-buy-info .buyrow .btn-p{flex:1 0 100%}
+  .detail-buy-info .buyrow:has([data-wish-list-name]) .btn-s{flex:auto; padding-inline:8px; white-space:nowrap}
   .dhead-thumb{display:block; flex:none; width:104px; height:auto; aspect-ratio:460/215;
     object-fit:cover; border-radius:8px; background:var(--raised)}
 }
@@ -1194,6 +1198,7 @@ CSS += '''
 .store-dot.s-steam{background:var(--st-steam)}
 .store-dot.s-gog{background:var(--st-gog)}
 #freeFilter .chip{display:inline-flex; align-items:center; gap:6px}
+.free-filter-count{font-size:.92em; font-weight:inherit}
 #freeFilter .chip[data-store][aria-pressed="false"]:hover{border-color:var(--store-c, var(--ink-3))}
 #freeFilter .chip[data-store="epic"][aria-pressed="true"],
 #freeFilter .chip[data-store="steam"][aria-pressed="true"],
@@ -1364,6 +1369,9 @@ CSS += """
 .free-layout{display:grid; gap:24px; margin-top:22px; align-items:start}
 .free-page .free-layout>section{margin-top:0; min-width:0}
 .free-layout .freebie-grid{margin-top:12px}
+.free-layout .freebie-grid:empty{display:none}
+#freePending{margin-top:16px}
+#freePending h3{margin:0 0 4px; font-size:14px}
 .anchor-alias{display:block; scroll-margin-top:120px}
 @media(min-width:1024px){
  .home-intro.has-freebies{grid-template-columns:minmax(0,3fr) minmax(0,2fr); gap:28px}
@@ -1375,8 +1383,13 @@ CSS += """
  .free-layout:not(.free-split) #freeActiveGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .free-layout:not(.free-split) #freeActiveGrid>.freebie-card:only-child{grid-column:1 / -1; max-width:760px}
  .free-layout:not(.free-split) #freeUpcomingGrid{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .free-layout:not(.free-split) #freePendingGrid{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media(max-width:560px){
+ .free-page .back{margin:8px 0 4px}
+ .free-page #freeFilter{margin:6px 0 4px}
+ .free-page .free-layout{margin-top:9px}
+ .free-layout .freebie-grid{margin-top:7px}
  nav.jump{justify-content:space-between; overflow-x:visible}
  nav.jump a{font-size:11px; padding:7px 3px; min-height:40px; gap:2px}
  nav.jump a.util{margin-left:0; border-left:0}

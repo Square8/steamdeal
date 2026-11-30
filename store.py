@@ -827,12 +827,15 @@ def replace_freebies_for_store(conn, store_name: str, items: list[dict],
     return count
 
 
+FREEBIE_MAX_AGE = timedelta(hours=24)
+
+
 def load_freebies(conn, now: datetime | None = None) -> dict:
-    """현재 진행 중('active')과 예정('upcoming') 무료 배포 목록을 반환한다.
-    종료 시각이 이미 지난 항목은 자동 제외하고, 시작 시각이 지난 예정작은 active로 승격한다."""
+    """무료 확인·예정·시작 후 확인 대기 목록을 반환한다."""
     now_dt = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
     active: list[dict] = []
     upcoming: list[dict] = []
+    pending: list[dict] = []
     checked = {name: get_meta(conn, f"freebies_{name}_checked_at")
                for name in ("epic", "steam", "gog")}
     for r in conn.execute("SELECT * FROM freebies"):
@@ -847,14 +850,13 @@ def load_freebies(conn, now: datetime | None = None) -> dict:
             last_success = parse_utc(checked.get(item.get("store")))
             item_checked = parse_utc(item.get("checked_at"))
             if (last_success is None or item_checked != last_success
-                    or not timedelta(0) <= now_dt - last_success <= timedelta(hours=24)):
+                    or not timedelta(0) <= now_dt - last_success <= FREEBIE_MAX_AGE):
                 continue
         status = item.get("status") or "active"
         if status == "upcoming":
             if start_dt is not None and start_dt <= now_dt:
-                item["status"] = "active"
-                item["promoted_from_upcoming"] = True
-                active.append(item)
+                item["status"] = "pending"
+                pending.append(item)
             else:
                 upcoming.append(item)
         else:
@@ -872,12 +874,13 @@ def load_freebies(conn, now: datetime | None = None) -> dict:
         store_order.get(x.get("store") or "", 9),
         (x.get("title") or "").lower(),
     ))
-    upcoming.sort(key=lambda x: (
-        x.get("start_at") or "9999",
-        store_order.get(x.get("store") or "", 9),
-        (x.get("title") or "").lower(),
-    ))
-    return {"active": active, "upcoming": upcoming, "checked_at": checked}
+    for scheduled in (upcoming, pending):
+        scheduled.sort(key=lambda x: (
+            x.get("start_at") or "9999",
+            store_order.get(x.get("store") or "", 9),
+            (x.get("title") or "").lower(),
+        ))
+    return {"active": active, "upcoming": upcoming, "pending": pending, "checked_at": checked}
 
 
 def steam_freebie_candidates_from_db(conn, today: date | None = None) -> list[dict]:

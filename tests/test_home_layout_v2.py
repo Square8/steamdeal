@@ -45,11 +45,21 @@ class LayoutTests(unittest.TestCase):
             (dest/'style.css').write_text(theme.CSS)
             (dest/'cover.png').write_bytes(PNG)
             (dest/'index.html').write_text(build.build_index(games,'now',{},top_sellers=sales,freebies=free))
+            (dest/'game').mkdir()
+            detail = game(101, name='Hospital Hustle', coming_soon=1, price_final=0,
+                          description='1~4인용 대환장 협동 병원 코미디. 친구들과 병원을 운영하세요.',
+                          release_text='발표 예정', header_image='/cover.png')
+            (dest/'game/101.html').write_text(build.build_detail(detail, [], 'now'))
             variants = {'single':free, 'multi':dict(free,active=[active,dict(active,id='epic:4')]),
                         'upcoming':dict(free,active=[]), 'empty':dict(free,active=[],upcoming=[])}
             for name,data in variants.items():
                 (dest/f'{name}.html').write_text(build.build_free_games(data,set(),'now',{}))
                 (dest/f'home-{name}.html').write_text(build.build_index(games,'now',{},freebies=data))
+            boundary = now + timedelta(seconds=30)
+            crossing = dict(active=[dict(active, end_at=boundary.isoformat()),
+                                    dict(active, id='steam:1', store='steam', end_at=None, checked_at=now.isoformat())],
+                            upcoming=[dict(upcoming, start_at=boundary.isoformat())])
+            (dest/'crossing.html').write_text(build.build_free_games(crossing, set(), 'now', {}))
             server = ThreadingHTTPServer(('127.0.0.1',0),partial(QuietHandler,directory=tmp))
             threading.Thread(target=server.serve_forever,daemon=True).start()
             origin = f'http://127.0.0.1:{server.server_port}'
@@ -62,7 +72,7 @@ class LayoutTests(unittest.TestCase):
                     page.route('**/*',lambda route:route.continue_() if route.request.url.startswith(origin) else route.abort())
                     for width in (360,390,1280,1440):
                         page.set_viewport_size({'width':width,'height':844 if width<1024 else 800})
-                        for name in ('index','single','multi','upcoming','empty'):
+                        for name in ('index','single','multi','upcoming','empty','game/101'):
                             page.goto(f'{origin}/{name}.html',wait_until='networkidle')
                             self.assertEqual(page.evaluate('document.documentElement.scrollWidth > innerWidth'),False,(width,name))
                             self.assertEqual(page.locator('img[src="/missing.png"]').count(),0)
@@ -77,17 +87,43 @@ class LayoutTests(unittest.TestCase):
                                 button = card.locator('.freebie-cta').bounding_box()
                                 description = card.locator('.freebie-desc').bounding_box()
                                 self.assertLessEqual(button['y'] + button['height'], description['y'])
-                                page.get_by_role('button',name='Steam 0',exact=True).click()
+                                page.get_by_role('button',name='Steam 지금 0 · 예정 0',exact=True).click()
                                 self.assertEqual(page.locator('#freeActiveGrid .freebie-card:visible').count(),0)
                                 self.assertTrue(page.locator('#freeActiveFilterEmpty').is_visible())
                                 self.assertEqual(page.locator('#freeUpcomingCnt').inner_text(),'0개')
                                 self.assertEqual(page.locator('.free-summary').inner_text(),'지금 받기 0 · 예정 0')
-                                page.get_by_role('button',name='전체 1',exact=True).click()
+                                page.get_by_role('button',name='전체 지금 1 · 예정 2',exact=True).click()
                                 self.assertEqual(page.locator('#freeUpcomingGrid .freebie-card:visible').count(),2)
                                 self.assertEqual(page.locator('.free-summary').inner_text(),'지금 받기 1 · 예정 2')
+                            if name == 'game/101':
+                                intro = page.get_by_text('1~4인용 대환장 협동 병원 코미디.', exact=True)
+                                shop = page.get_by_role('link', name='스팀 상점에서 보기', exact=True)
+                                self.assertLess(intro.bounding_box()['y'], shop.bounding_box()['y'])
+                                self.assertLess(shop.bounding_box()['y'] + shop.bounding_box()['height'], page.viewport_size['height'])
+                                wish = page.get_by_role('button',name='GameDil 찜 목록에 추가',exact=True)
+                                self.assertIn('GameDil에 찜하기',wish.inner_text())
+                                wish.click()
+                                page.get_by_role('button',name='GameDil 찜 목록에서 삭제',exact=True).click()
                     for name,count in (('single',1),('multi',2),('upcoming',1),('empty',0)):
                         page.goto(f'{origin}/home-{name}.html',wait_until='networkidle')
                         self.assertEqual(page.locator('#home-freebies article').count(),count)
+                    page.clock.install(time=now)
+                    page.clock.pause_at(now + timedelta(seconds=2))
+                    page.goto(f'{origin}/crossing.html', wait_until='load')
+                    page.get_by_role('button', name='에픽게임즈 지금 1 · 예정 1', exact=True).click()
+                    self.assertEqual(page.locator('.free-summary').inner_text(), '지금 받기 1 · 예정 1')
+                    page.clock.run_for(29_000)
+                    self.assertEqual(page.locator('.free-summary').inner_text(), '지금 받기 0 · 예정 0')
+                    self.assertTrue(page.locator('#freeActiveFilterEmpty').is_visible())
+                    self.assertFalse(page.locator('#freeActiveGrid .freebie-cta').first.is_visible())
+                    self.assertTrue(page.locator('#freePendingGrid').get_by_role('link', name='예정 게임 · 상점 미리보기 ↗').is_visible())
+                    self.assertEqual(page.locator('#freePendingGrid .now-free').count(), 0)
+                    page.get_by_role('button', name='Steam 지금 1 · 예정 0', exact=True).click()
+                    self.assertFalse(page.locator('#freePending').is_visible())
+                    page.clock.set_system_time(now + timedelta(hours=24, seconds=1))
+                    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+                    self.assertEqual(page.locator('.free-summary').inner_text(), '지금 받기 0 · 예정 0')
+                    self.assertTrue(page.get_by_role('button', name='Steam 지금 0 · 예정 0', exact=True).is_visible())
                     self.assertEqual(errors,[])
                     browser.close()
             finally:

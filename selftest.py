@@ -615,6 +615,9 @@ check("[hidden] 규칙이 있어 필터가 실제로 숨긴다",
 noimg = {"appid": 4242, "name": "표지없음", "history": []}
 check("이미지 없으면 머리글자 자리표시", 'class="ph"' in build.shot(noimg))
 d1 = open(os.path.join(config.SITE_DIR, "game", "9.html"), encoding="utf-8").read()
+check("가격 이력이 없는 출시 예정작은 추이 패널을 표시하지 않는다", "원화 가격 추이" not in d1)
+d1 = build.build_detail({"appid": 9, "name": "가격 관측 1건", "price_final": 1000,
+                         "history": [{"price_final": 1000}]}, [], "2026-11-30")
 check("이력 1건이면 빈 그래프 대신 안내문", 'class="waiting"' in d1 and "<svg" not in
       d1.split('원화 가격 추이')[1].split('</div>')[0])
 
