@@ -2745,41 +2745,121 @@ def media_main(g: dict) -> str:
     )
 
 
-def build_related(g: dict, all_games: list[dict]) -> str:
+def _related_signature(g: dict) -> tuple[bool, bool, bool, frozenset[str]]:
+    return (
+        bool(g.get("korean")),
+        bool(g.get("has_demo") or g.get("app_type") == "demo"),
+        bool(g.get("discount_pct")),
+        frozenset(x.strip() for x in (g.get("genres") or "").split(",") if x.strip()),
+    )
+
+
+class RelatedIndex:
+    """build_related()의 전체 스캔을 정확히 동일한 결과로 가속하는 사전 인덱스.
+
+    점수는 (korean, demo, discount_pct, genres) 4개 속성만으로 결정되고,
+    같은 속성 조합 안에서는 (release_date, appid) 내림차순이 항상 동일하므로
+    조합별 상위 5개(자기 자신 1개 제외 대비)만 유지하면 전수 탐색과 결과가 100% 같다.
+    """
+
+    def __init__(self, all_games: list[dict]):
+        buckets: dict[tuple[bool, bool, bool, frozenset[str]], list[dict]] = {}
+        for o in all_games:
+            if o.get("adult"):
+                continue
+            buckets.setdefault(_related_signature(o), []).append(o)
+        self._buckets: list[tuple[bool, bool, bool, frozenset[str], list[dict]]] = []
+        for sig, lst in buckets.items():
+            lst.sort(key=lambda o: (o.get("release_date") or "", o["appid"]), reverse=True)
+            self._buckets.append((sig[0], sig[1], sig[2], sig[3], lst[:5]))
+        self._sig_cache: dict[tuple[bool, bool, bool, frozenset[str]], list[dict]] = {}
+        self._card_cache: dict[int, str] = {}
+
+    def pick(self, g: dict) -> list[dict]:
+        sig = _related_signature(g)
+        top5 = self._sig_cache.get(sig)
+        if top5 is None:
+            g_kr, g_demo, g_disc, g_genres = sig
+            best: list[tuple[int, str, int, dict]] = []
+            for o_kr, o_demo, o_disc, o_genres, bucket_top in self._buckets:
+                score = (
+                    (1 if o_kr == g_kr else 0)
+                    + (1 if o_demo == g_demo else 0)
+                    + (1 if o_disc == g_disc else 0)
+                )
+                if g_genres and o_genres:
+                    score += len(g_genres & o_genres) * 2
+                if score <= 0:
+                    continue
+                for o in bucket_top:
+                    item = (score, o.get("release_date") or "", o["appid"], o)
+                    if len(best) < 5:
+                        best.append(item)
+                        if len(best) == 5:
+                            best.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+                    elif item[:3] > best[4][:3]:
+                        best[4] = item
+                        best.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+                    else:
+                        break
+            if len(best) < 5:
+                best.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+            top5 = [x[3] for x in best]
+            self._sig_cache[sig] = top5
+        gid = g["appid"]
+        return [o for o in top5 if o["appid"] != gid][:4]
+
+    def card_html(self, o: dict) -> str:
+        aid = o["appid"]
+        html = self._card_cache.get(aid)
+        if html is None:
+            html = card(o, depth=1)
+            self._card_cache[aid] = html
+        return html
+
+
+def build_related(g: dict, all_games: list[dict],
+                  related_index: RelatedIndex | None = None) -> str:
     """현재 게임과 속성이 겹치는 추천 게임을 찾는다."""
-    g_kr = bool(g.get("korean"))
-    g_genres = set(x.strip() for x in (g.get("genres") or "").split(",") if x.strip())
-    g_demo = bool(g.get("has_demo") or g.get("app_type") == "demo")
-    g_disc = bool(g.get("discount_pct"))
+    if related_index is not None:
+        picked = related_index.pick(g)
+        if not picked:
+            return ""
+        cards = "".join(related_index.card_html(o) for o in picked)
+    else:
+        g_kr = bool(g.get("korean"))
+        g_genres = set(x.strip() for x in (g.get("genres") or "").split(",") if x.strip())
+        g_demo = bool(g.get("has_demo") or g.get("app_type") == "demo")
+        g_disc = bool(g.get("discount_pct"))
 
-    scored = []
-    for o in all_games:
-        if o["appid"] == g["appid"]:
-            continue
-        # 상세페이지의 관련 추천도 기본 공개 목록과 같은 성인 제외 정책을 따른다.
-        if o.get("adult"):
-            continue
+        scored = []
+        for o in all_games:
+            if o["appid"] == g["appid"]:
+                continue
+            # 상세페이지의 관련 추천도 기본 공개 목록과 같은 성인 제외 정책을 따른다.
+            if o.get("adult"):
+                continue
 
-        score = 0
-        if bool(o.get("korean")) == g_kr: score += 1
+            score = 0
+            if bool(o.get("korean")) == g_kr: score += 1
 
-        o_genres = set(x.strip() for x in (o.get("genres") or "").split(",") if x.strip())
-        overlap = len(g_genres & o_genres)
-        score += overlap * 2
+            o_genres = set(x.strip() for x in (o.get("genres") or "").split(",") if x.strip())
+            overlap = len(g_genres & o_genres)
+            score += overlap * 2
 
-        if bool(o.get("has_demo") or o.get("app_type") == "demo") == g_demo: score += 1
-        if bool(o.get("discount_pct")) == g_disc: score += 1
+            if bool(o.get("has_demo") or o.get("app_type") == "demo") == g_demo: score += 1
+            if bool(o.get("discount_pct")) == g_disc: score += 1
 
-        if score > 0:
-            scored.append((score, o.get("release_date") or "", o["appid"], o))
+            if score > 0:
+                scored.append((score, o.get("release_date") or "", o["appid"], o))
 
-    if not scored:
-        return ""
+        if not scored:
+            return ""
 
-    scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
-    picked = [x[3] for x in scored[:4]]
+        scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        picked = [x[3] for x in scored[:4]]
+        cards = "".join(card(o, depth=1) for o in picked)
 
-    cards = "".join(card(o, depth=1) for o in picked)
     return f"""
 <div class="panel">
   <h3>같이 볼 만한 게임</h3>
@@ -2902,7 +2982,7 @@ def recent_review_fact(g: dict, now: datetime | None = None) -> str | None:
             f'{esc(note)}</span>')
 
 
-def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict | None = None, recent_drop: dict | None = None) -> str:
+def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict | None = None, recent_drop: dict | None = None, related_index: RelatedIndex | None = None) -> str:
     upcoming = bool(g.get("coming_soon"))
     rel = str(g.get("release_text") or "").strip()
     schedule = rel or g.get("release_date") or ""
@@ -3410,7 +3490,7 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
 
 {chart}
 
-{build_related(g, all_games)}
+{build_related(g, all_games, related_index=related_index)}
 {recent_view_js}
 {media_js}
 """
@@ -5396,14 +5476,15 @@ def main() -> int:
 
     # 성인 게임 상세는 만들되 사이트맵에 넣지 않는다 (검색에 내보내지 않음)
     shared = SharedScripts(config.SITE_DIR)
+    related_index = RelatedIndex(games)
     for g in games:
         rd = recent_drops_map.get(g["appid"])
         write(os.path.join("game", f"{g['appid']}.html"),
-              shared.apply(build_detail(g, games, updated, freshness, recent_drop=rd)))
+              shared.apply(build_detail(g, games, updated, freshness, recent_drop=rd, related_index=related_index)))
         if not g.get("adult"):
             paths.append(f"game/{g['appid']}.html")
     for g in software:
-        text = shared.apply(build_detail(g, games, updated, freshness))
+        text = shared.apply(build_detail(g, games, updated, freshness, related_index=related_index))
         write(os.path.join("game", f"{g['appid']}.html"),
               text.replace("<head>", '<head>\n<meta name="robots" content="noindex,follow">', 1))
 
