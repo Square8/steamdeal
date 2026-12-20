@@ -66,12 +66,17 @@ print("\n1a) 현재 플레이어·리뷰 신호 파싱")
 players = with_fake({"response": {"result": 1, "player_count": 43210}},
                     lambda: steam.fetch_current_players(730))
 check("현재 플레이어 수", players == 43210, str(players))
-review = with_fake({"success": 1, "query_summary": {
-    "review_score": 9, "review_score_desc": "Overwhelmingly Positive",
-    "total_positive": 9500, "total_negative": 500, "total_reviews": 10000}},
+# appreviews 가 302로 막힌 뒤(2026-10-28~) 공식 IStoreBrowseService/GetItems 응답을 쓴다.
+review = with_fake({"response": {"store_items": [{"appid": 730, "success": 1, "reviews": {
+    "summary_filtered": {"review_count": 10000, "percent_positive": 95, "review_score": 9,
+                         "review_score_label": "Overwhelmingly Positive"}}}]}},
     lambda: steam.fetch_review_summary(730))
 check("리뷰 요약", review and review["score"] == 9, str(review))
 check("리뷰 평가 문구", review and review["desc"] == "Overwhelmingly Positive")
+check("리뷰 긍정/부정 수 복원", review and (review["positive"], review["negative"], review["total"]) == (9500, 500, 10000), str(review))
+missing = with_fake({"response": {"store_items": [{"appid": 730, "success": 2}]}},
+                    lambda: steam.fetch_review_summary(730))
+check("없는 앱·실패 항목은 None (0점으로 덮어쓰지 않음)", missing is None, str(missing))
 
 print("\n1b) 스크린샷·트레일러 추출 (키 이름을 가정하지 않는다)")
 check("480 을 선호한다", steam._pick_url({"480": "http://a", "max": "http://b"}) == "http://a")
@@ -1236,10 +1241,33 @@ ac_path = os.path.join(config.SITE_DIR, "assets", "game-autocomplete.json")
 with open(ac_path, encoding="utf-8") as ac_file:
     ac_rows = json.load(ac_file)
 full_rows = json.loads(search_json)
-check("자동완성 인덱스는 비성인 게임의 검색 필드만 담음", ac_rows == [
+check("자동완성 인덱스는 비성인 게임의 검색 필드만 담음(한국어 별칭은 있을 때만 9번째)", ac_rows == [
     [g["appid"], g["name"], g["price"], g["off"], g["soon"], g["free"], g["score"], g["pf"]]
+    + ([g["al"]] if g.get("al") else [])
     for g in full_rows if not g["adult"]
 ])
+check("별칭은 config.SEARCH_ALIASES 와 같은 게임에만 붙음",
+      all((g.get("al") is not None) == (g["appid"] in config.SEARCH_ALIASES) for g in full_rows))
+
+# 검색 일치 규칙(2026-12-03 점검): 한자 제목, 기호만, 한국어 별칭, Steam 링크·AppID
+import shutil, subprocess
+if shutil.which("node"):
+    _cases = [
+        ["你的“那个”", "你的“那个”", 1, "", 1],
+        ["Ori and the Will of the Wisps", "你的“那个”", 2, "", None],
+        ["Ori and the Will of the Wisps", "?", 2, "", None],
+        ["ELDEN RING", "엘든링", 1245620, "엘든 링", 1],
+        ["Red Dead Redemption 2", "레데리2", 1174180, "레드 데드 리뎀션 2|레데리2", 1],
+        ["ELDEN RING", "https://store.steampowered.com/app/1245620/ELDEN_RING/", 1245620, "", 1],
+        ["Other", "https://store.steampowered.com/app/1245620/", 5, "", None],
+        ["ELDEN RING", "1245620", 1245620, "", 1],
+        ["Cyberpunk 2077", "2077", 1091500, "", 3],
+    ]
+    _js = build.SEARCH_NORM_JS + "\nconsole.log(JSON.stringify(" + json.dumps(_cases, ensure_ascii=False) + \
+        ".map(function(c){var t=getMatchTier(c[0],c[1],c[2],c[3]);return t===Infinity?null:t;})))"
+    _out = subprocess.run(["node", "-e", _js], capture_output=True, text=True, timeout=30)
+    _got = json.loads(_out.stdout or "null")
+    check("검색 일치: 한자·기호만·별칭·Steam 링크·AppID", _got == [c[4] for c in _cases], str(_got))
 check("자동완성 최대 6개 제한", ".slice(0, 6)" in idx_html or "matches.length >= 6" in idx_html or "matches.length>=6" in idx_html)
 check("자동완성 키보드 이동/선택/닫기 지원", "ArrowDown" in idx_html and "ArrowUp" in idx_html and "Enter" in idx_html and "Escape" in idx_html)
 check("자동완성 DOM API createElement 사용", "createElement" in idx_html and "ac-item" in idx_html)

@@ -75,7 +75,10 @@ class AccuracyTest(unittest.TestCase):
                 self.assertEqual("offers" in schema, expected)
                 self.assertIn("가격 정보 확인", html)
                 if changes.get("price_last") == "2026-10-01":
-                    self.assertIn("가격 재확인 필요", html.split("</title>")[0])
+                    # 오래된 가격은 제목에 쓰지 않는다(12/20 변경). 본문 안내는 그대로.
+                    title = html.split("</title>")[0]
+                    self.assertNotIn("가격 재확인 필요", title)
+                    self.assertNotIn(f'{game(**changes)["price_final"]:,}원', title)
                     self.assertIn("오래된 정보", html)
 
     def test_missing_review_breakdown_not_zero_percent(self):

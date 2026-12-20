@@ -332,6 +332,7 @@ WISHLIST_JS = """<script>
     document.querySelectorAll('.wish-count').forEach(function(el){ el.textContent=saved.size; });
     paintTargetHits();
     paintTargetPanels();
+    paintTargetSuggest();
   }
   function toggle(btn){
     var saved=read(), id=String(btn.dataset.wishId);
@@ -408,6 +409,23 @@ WISHLIST_JS = """<script>
         });
         save.dataset.targetBound='1';
       }
+    });
+  }
+  // 상세의 '지난 할인가를 목표가로' 버튼. 저장은 직접 입력과 같은 목표가·찜 저장소를 쓴다.
+  function paintTargetSuggest(){
+    var targets=readTargets();
+    document.querySelectorAll('.target-suggest[data-appid][data-price]').forEach(function(b){
+      var id=String(b.dataset.appid), p=+b.dataset.price||0;
+      if(!b.dataset.label) b.dataset.label=b.textContent;
+      var on=p>0 && (+targets[id]||0)===p;
+      b.textContent=on?'✓ 목표가 '+p.toLocaleString('ko-KR')+'원 저장됨':b.dataset.label;
+      b.setAttribute('aria-pressed', on?'true':'false');
+      if(b.dataset.suggestBound) return;
+      b.dataset.suggestBound='1';
+      b.addEventListener('click', function(){
+        var next=readTargets(); next[id]=p; writeTargets(next);
+        var saved=read(); saved.add(id); write(saved); paint();
+      });
     });
   }
   window.steamWishlist={freshPrice:freshPrice,read:read,write:write,paint:paint,toggle:toggle,readTargets:readTargets,writeTargets:writeTargets};
@@ -525,30 +543,58 @@ COMPARE_JS = '''<script>
 SEARCH_NORM_JS = '''function normClean(s) {
   if (!s) return '';
   return s.toLowerCase()
-    .replace(/['"’`]/g, '')
+    .replace(/['"’`“”]/g, '')
     .replace(/[-_:,!·/&+~#()[\\]{}?]/g, ' ')
     .replace(/\\s+/g, ' ')
     .trim();
 }
 
+// 영문·한글뿐 아니라 한자·가나 등 모든 글자와 숫자를 남긴다.
+// (예전엔 a-z0-9가-힣 밖을 지워 '你的“那个”'가 빈 검색어 → 전체 일치가 됐다)
 function normCompact(s) {
   if (!s) return '';
-  return s.toLowerCase().replace(/[^a-z0-9가-힣]/g, '');
+  return s.toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, '');
 }
 
-function getMatchTier(name, query) {
-  var cq = normClean(query);
-  var cpq = normCompact(query);
-  if (!cq || !cpq) return 0;
+// Steam 상점 링크나 AppID 숫자를 붙여넣으면 그 게임만 찾는다.
+function queryAppId(q) {
+  var m = String(q || '').match(/(?:store\\.steampowered\\.com|steamcommunity\\.com)\\/app\\/(\\d+)/i);
+  if (m) return m[1];
+  m = String(q || '').trim().match(/^(\\d{3,8})$/);
+  return m ? m[1] : '';
+}
 
+function nameTier(name, cq, cpq) {
   var cn = normClean(name);
   var cpn = normCompact(name);
-
   if (cn === cq || cpn === cpq) return 1;
   if (cn.indexOf(cq) === 0 || cpn.indexOf(cpq) === 0) return 2;
   if (cn.indexOf(' ' + cq) !== -1) return 3;
   if (cn.indexOf(cq) !== -1 || cpn.indexOf(cpq) !== -1) return 4;
   return Infinity;
+}
+
+// 1이 가장 정확. 검색할 글자가 하나도 없으면(기호만) 아무것도 일치하지 않는다.
+// alias 는 config.SEARCH_ALIASES 의 한국어 이름('|'로 이음).
+function getMatchTier(name, query, appid, alias) {
+  var qid = queryAppId(query);
+  if (qid) {
+    if (String(appid) === qid) return 1;
+    if (!/^\\d+$/.test(String(query).trim())) return Infinity;
+  }
+  var cq = normClean(query);
+  var cpq = normCompact(query);
+  if (!cpq) return Infinity;
+  if (!cq) cq = cpq;
+  var best = nameTier(name, cq, cpq);
+  if (alias) {
+    var list = String(alias).split('|');
+    for (var i = 0; i < list.length; i++) {
+      var t = nameTier(list[i], cq, cpq);
+      if (t < best) best = t;
+    }
+  }
+  return best;
 }'''
 
 
@@ -556,6 +602,7 @@ def autocomplete_index_json(index_data: list[dict]) -> str:
     # 행 순서는 자동완성 스크립트와 공유한다. 상세 탐색용 데이터는 별도 파일에 둔다.
     rows = [
         [g["appid"], g["name"], g["price"], g["off"], g["soon"], g["free"], g["score"], g["pf"]]
+        + ([g["al"]] if g.get("al") else [])
         for g in index_data if not g["adult"]
     ]
     return json.dumps(rows, ensure_ascii=False, separators=(",", ":"))
@@ -718,7 +765,7 @@ def autocomplete_js(up: str) -> str:
         var matches = [];
         for (var i = 0; i < data.length; i++) {
           var row = data[i];
-          var tier = getMatchTier(row[1], qTrim);
+          var tier = getMatchTier(row[1], qTrim, row[0], row[8]);
           if (tier !== Infinity) {
             matches.push({ row: row, tier: tier, score: row[6] });
           }
@@ -1033,6 +1080,47 @@ def main_genre(g: dict) -> str:
         if x.lower() not in GENRE_SKIP:
             return x[:12]
     return parts[0][:12] if parts else ""
+
+
+def target_suggestions(g: dict) -> list[tuple[str, int]]:
+    """목표가 제안: GameDil 이 이미 기록한 값만 쓴다(없는 가격을 만들지 않는다).
+
+    - 최근 기록된 할인가: 가격 이력에서 할인 중이던 가장 최근 기록(현재가보다 쌀 때)
+    - 관측 최저가: MIN_DAYS_FOR_LOW 일 이상 지켜봤고 현재가보다 쌀 때
+    같은 금액이면 하나만 제시한다.
+    """
+    curr = g.get("price_final") or 0
+    if curr <= 0 or g.get("is_free") or g.get("coming_soon"):
+        return []
+    out: list[tuple[str, int]] = []
+    for h in reversed(g.get("history") or []):
+        p = h.get("price_final") or 0
+        if h.get("discount_pct") and 0 < p < curr:
+            d = str(h.get("on_date") or "")
+            when = f" · {int(d[5:7])}/{int(d[8:10])}" if len(d) >= 10 and d[4] == "-" else ""
+            out.append((f"최근 기록된 할인가{when}", p))
+            break
+    days = g.get("days_tracked") or 0
+    low = g.get("lowest_seen") or 0
+    if days >= config.MIN_DAYS_FOR_LOW and 0 < low < curr and all(p != low for _, p in out):
+        out.append((f"{days}일 관측 최저가", low))
+    return out
+
+
+def mark_unreleased_demos(games: list[dict]) -> None:
+    """본편에 연결된 데모 앱이 아직 출시 전이면 표시한다(demo_playable 이 쓴다)."""
+    unreleased = {g["appid"] for g in games if g.get("app_type") == "demo" and g.get("coming_soon")}
+    for g in games:
+        if g.get("demo_appid") in unreleased:
+            g["demo_unreleased"] = True
+
+
+def demo_playable(g: dict) -> bool:
+    """'지금 받아서 해볼 수 있는 데모'인가. 출시 전 독립 데모와, 연결된 데모가
+    아직 안 나온 본편은 뺀다(2026-12-03 점검: CastleBonk Demo 12/21 출시 예정이 목록에 있었다)."""
+    if g.get("app_type") == "demo":
+        return not g.get("coming_soon")
+    return bool(g.get("has_demo")) and not g.get("demo_unreleased")
 
 
 def chips_for(g: dict, show_atl: bool = True) -> str:
@@ -2023,6 +2111,13 @@ CREATE_CARD_JS = """
     nameDiv.className = 'name';
     nameDiv.textContent = g.name;
     cardB.appendChild(nameDiv);
+    if (g.rel) {
+      // 출시예정 목록을 다른 순서로 다시 그려도 서버 카드와 같은 '출시 일정' 줄을 유지한다.
+      var relDiv = document.createElement('div');
+      relDiv.className = 'tagline';
+      relDiv.textContent = '출시 일정 · ' + g.rel;
+      cardB.appendChild(relDiv);
+    }
 
     var chips = [];
     if (g.r_lbl) chips.push({cls: 'review', txt: g.r_lbl});
@@ -2162,8 +2257,7 @@ def build_index(games: list[dict], updated: str, freshness: dict | None = None, 
         daily_rotate(sorted([g for g in safe if is_indie_recommendation(g)
                              and price_is_fresh(g)], key=indie_spec["sort"]), "indie"),
         [g for g in safe if price_is_fresh(g) and g["appid"] not in seen]))
-    demos = unseen(daily_rotate(sorted([g for g in priced
-                                        if g.get("has_demo") or g.get("app_type") == "demo"],
+    demos = unseen(daily_rotate(sorted([g for g in priced if demo_playable(g)],
                                        key=lambda g: -(g.get("review_count") or 0)), "demo"))
     fresh = sorted([g for g in korean if store.is_new_release(g)],
                    key=lambda g: (g.get("release_date") or "", g.get("name") or ""),
@@ -2361,7 +2455,7 @@ def build_index(games: list[dict], updated: str, freshness: dict | None = None, 
   function keep(g){{
     if (g.adult===1 && !adult.checked) return false;
     var qVal = (q.value||'').trim();
-    if (qVal && getMatchTier(g.name, qVal) === Infinity) return false;
+    if (qVal && getMatchTier(g.name, qVal, g.appid, g.al) === Infinity) return false;
     if (f==='demo'  && g.demo!==1) return false;
     if (f==='soon'  && (g.soon!==1 || g.release_overdue)) return false;
     if (f==='new'   && g.new!==1)  return false;
@@ -2375,8 +2469,8 @@ def build_index(games: list[dict], updated: str, freshness: dict | None = None, 
   function cmp(a,b){{
     var qVal = (q.value||'').trim();
     if (qVal) {{
-      var ta = getMatchTier(a.name, qVal);
-      var tb = getMatchTier(b.name, qVal);
+      var ta = getMatchTier(a.name, qVal, a.appid, a.al);
+      var tb = getMatchTier(b.name, qVal, b.appid, b.al);
       if (ta !== tb) return ta - tb;
     }}
     var s=sort.value;
@@ -2889,7 +2983,8 @@ def price_judge_summary(g: dict) -> str:
         status_cls = "pj-warn"
         diff_text = "이력 축적 중"
         diff_cls = "pj-muted"
-        low_val_text = f"{low:,}원" if low > 0 else "—"
+        # 정보표·카드와 같은 기준: 최저가는 MIN_DAYS_FOR_LOW 일을 지켜본 뒤에만 보여준다.
+        low_val_text = f"{config.MIN_DAYS_FOR_LOW}일 관측 후"
     elif curr <= low:
         if atl_trust:
             status_msg = f"현재 관측 기간({days}일) 중 GameDil 관측 최저가입니다."
@@ -3062,11 +3157,20 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
 </div>""" if why else "")
 
     target_panel = ""
+    suggests = target_suggestions(g)
+    suggest_rows = "".join(
+        f'<div class="ts-row"><span class="ts-k">{esc(label)}</span><strong>{price:,}원</strong>'
+        f'<button class="btn btn-s target-suggest" type="button" data-appid="{g["appid"]}" '
+        f'data-price="{price}">{price:,}원을 목표가로 설정</button></div>'
+        for label, price in suggests)
+    if suggest_rows:
+        suggest_rows = f'<div class="ts-list">{suggest_rows}</div>'
     if g.get("price_final") and not g.get("is_free"):
         target_panel = f"""<div class="panel target-panel" data-target-appid="{g['appid']}"
   data-price-date="{esc(g.get('price_last'))}" data-current-price="{g['price_final']}">
   <h3>내 목표 가격</h3>
   <p class="sub">실제 푸시 알림이 아니라 다음 방문 시 사이트에 표시됩니다. (현재 기기 브라우저에만 저장)</p>
+  {suggest_rows}
   <div class="target-row">
     <input class="target-input" type="text" inputmode="numeric"
            placeholder="예: 15,000" aria-label="{esc(g['name'])} 목표 가격">
@@ -3085,7 +3189,8 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
             f'<tr><td>{esc(h["on_date"])}</td><td>{h["price_final"]:,}원</td>'
             f'<td>{("-" + str(h["discount_pct"]) + "%") if h["discount_pct"] else "—"}</td></tr>'
             for h in reversed(hist))
-        chart_inner = (detail_chart(hist, g.get("lowest_seen") or 0, g.get("price_last")) +
+        chart_low = (g.get("lowest_seen") or 0) if days >= config.MIN_DAYS_FOR_LOW else 0
+        chart_inner = (detail_chart(hist, chart_low, g.get("price_last")) +
                        f"""<details><summary>시작 가격과 관측 기록 {len(hist)}건 보기</summary>
     <div class="tablewrap"><table><thead>
     <tr><th>관측일</th><th>가격</th><th>할인</th></tr></thead>
@@ -3168,7 +3273,8 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
             "is_free": bool(g.get("is_free")),
             "price_note": price_note(g),
             "discount_pct": g.get("discount_pct") or 0,
-            "lowest_seen": g.get("lowest_seen") or 0,
+            "lowest_seen": ((g.get("lowest_seen") or 0)
+                            if (g.get("days_tracked") or 0) >= config.MIN_DAYS_FOR_LOW else 0),
             "recent_drop_amount": recent_drop["recent_drop_amount"] if recent_drop else 0,
             "korean": bool(g.get("korean")),
             "has_demo": bool(g.get("has_demo") or g.get("demo_appid")),
@@ -3428,6 +3534,13 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
     wish_text = "♡ 찜하기"
     wish_attrs = 'data-wish-text="1"'
     price_html = f'<div class="price-now">{price_block}</div><p class="price-note sec-note">{note}</p>' if price_block else ""
+    if price_html and suggests:
+        # 이미 모은 기록을 바로 쓰게: 가격 바로 아래에 한 번 누르면 목표가가 되는 제안 하나.
+        s_label, s_price = suggests[0]
+        price_html += (f'<p class="target-hint">{esc(s_label)} <strong>{s_price:,}원</strong> '
+                       f'<button class="target-suggest ts-inline" type="button" data-appid="{g["appid"]}" '
+                       f'data-price="{s_price}">목표가로 설정</button>'
+                       f'<span class="ts-where">이 기기의 찜 목록에 저장</span></p>')
     chips = chips_for(g)
     if upcoming:
         language = "한국어 지원" if g.get("korean") else "한국어 미지원"
@@ -3495,8 +3608,13 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
 {media_js}
 """
     # 제목에 가격을 넣으면 검색결과에서 클릭할 이유가 생긴다.
-    if not price_is_fresh(g) and (g.get("is_free") or g.get("price_final")):
-        pt = f'{g["name"]} — 가격 재확인 필요'
+    # 확인한 지 오래된 가격은 제목에 쓰지 않는다(예전엔 '가격 재확인 필요'라고 적었지만 검색
+    # 결과에서 클릭을 깎아서 뺐다. 본문의 확인일·'오래된 정보' 안내는 그대로다).
+    is_demo_app = g.get("app_type") == "demo"
+    if is_demo_app and not g.get("coming_soon"):
+        pt = f'{g["name"]} — 무료 데모'          # 데모는 판매하지 않으므로 가격 확인과 무관하다
+    elif not price_is_fresh(g) and (g.get("is_free") or g.get("price_final")):
+        pt = g["name"]
     elif g.get("is_free"):
         pt = f'{g["name"]} — 무료'
     elif g.get("price_final"):
@@ -3512,7 +3630,8 @@ def build_detail(g: dict, all_games: list[dict], updated: str, freshness: dict |
         pt = f'{g["name"]} — {rel_fact}'
     title_facts = [x for x in (
         "한국어 지원" if g.get("korean") else "",
-        "데모" if (g.get("has_demo") or g.get("app_type") == "demo") else "") if x]
+        "" if (is_demo_app and not g.get("coming_soon")) else
+        "데모" if (g.get("has_demo") or is_demo_app) else "") if x]
     if title_facts:
         pt += (" · " if " — " in pt else " — ") + " · ".join(title_facts)
 
@@ -3623,7 +3742,7 @@ LANDINGS = [
          h1="무료 데모 추천",
          desc="사기 전에 무료로 해볼 수 있는 스팀 데모 목록. 한국어를 지원하는 것만 골랐습니다.",
          note="전부 한국어를 지원합니다. 기본 정렬은 리뷰 많은 순입니다.",
-         pick=lambda g: g.get("korean") and (g.get("has_demo") or g.get("app_type") == "demo"),
+         pick=lambda g: g.get("korean") and demo_playable(g),
          sort=lambda g: -(g.get("review_count") or 0)),
     dict(slug="korean-new",
          title="스팀 신작 추천 — 최근 나온 게임",
@@ -3677,7 +3796,8 @@ LANDINGS = [
 
 
 LANDING_PAGE_SIZE = 48
-PAGED_LANDINGS = {"korean-games", "korean-demo"}
+# 출시예정(약 3MB)·1만원 이하(약 2MB)도 한 장에 다 그리면 휴대폰에서 무겁다(2026-12-03 실측).
+PAGED_LANDINGS = {"korean-games", "korean-demo", "korean-soon", "under-10000"}
 
 
 def landing_items(spec: dict, games: list[dict]) -> list[dict]:
@@ -5360,6 +5480,7 @@ def main() -> int:
     # 소프트웨어는 목록·검색·사이트맵에서 빼고, 이미 알려진 상세 주소만 유지한다.
     software = [g for g in games if store.is_software(g)]
     games = [g for g in games if not store.is_software(g)]
+    mark_unreleased_demos(games)
     top_sellers = store.load_top_sellers(conn)
     freebies = store.load_freebies(conn)
     last_collection = store.get_meta(conn, "last_collection_at")
@@ -5422,7 +5543,9 @@ def main() -> int:
             "r_pct": g_copy.get("review_positive_pct"), # can be None
             "dev": g_copy.get("developer") or g_copy.get("genres") or "",
             "gen": main_genre(g_copy),
-            "kr_ov": 1 if g_copy.get("korean") and g_copy.get("developer") and is_overwhelming(g_copy) else 0
+            "kr_ov": 1 if g_copy.get("korean") and g_copy.get("developer") and is_overwhelming(g_copy) else 0,
+            **({"al": "|".join(config.SEARCH_ALIASES[g_copy["appid"]])}
+               if g_copy["appid"] in config.SEARCH_ALIASES else {}),
         })
 
     import json
@@ -5466,6 +5589,9 @@ def main() -> int:
         size = LANDING_PAGE_SIZE if slug in PAGED_LANDINGS else max(total, 1)
         if total > size:
             rows = [indexed[g["appid"]] for g in items]
+            if slug == "korean-soon":
+                rows = [dict(r, rel=(g["release_date"] if store.upcoming_release_date(g) else "미정"))
+                        for r, g in zip(rows, items)]
             write(f"assets/{slug}-sort.json", json.dumps(rows, ensure_ascii=False, separators=(",", ":")))
         for start in range(0, max(total, 1), size):
             number = start // size + 1

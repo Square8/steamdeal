@@ -1,4 +1,5 @@
 """스팀 공식 상점 API 클라이언트 (API 키 불필요)."""
+import json
 import logging
 import random
 import re
@@ -75,31 +76,61 @@ def fetch_current_players(appid: int) -> int | None:
     return count if status == "ok" else None
 
 
-def fetch_review_summary(appid: int) -> dict | None:
-    """리뷰 본문은 받지 않고 집계만 저장한다.
+def _review_from_store_item(item) -> dict | None:
+    """IStoreBrowseService/GetItems 한 항목의 평가 요약 → 저장 형식.
 
-    query_summary 는 평가 등급·긍정/부정·전체 리뷰 수를 한 번에 준다.
-    카드에는 이 집계만 필요하므로 num_per_page=1 로 응답을 작게 유지한다.
+    공식 응답은 리뷰 수·긍정률(정수 %)·등급만 준다. 긍정/부정 개수는 그 둘로 되살린
+    값이라 ±1% 안의 반올림 오차가 있다(화면에는 긍정률과 총수만 쓴다).
     """
-    data = _get_json(
-        config.REVIEWS_URL.format(appid=appid),
-        {"json": 1, "filter": "all", "language": "all", "day_range": 365,
-         "review_type": "all", "purchase_type": "all", "num_per_page": 1},
-        delay=config.SIGNAL_REQUEST_DELAY,
-    )
-    if not isinstance(data, dict) or data.get("success") != 1:
+    if not isinstance(item, dict) or item.get("success") != 1:
         return None
-    q = data.get("query_summary") or {}
+    summ = ((item.get("reviews") or {}).get("summary_filtered")) or {}
+    if not isinstance(summ, dict):
+        return None
     try:
-        return {
-            "score": int(q.get("review_score") or 0),
-            "desc": str(q.get("review_score_desc") or "")[:60],
-            "positive": int(q.get("total_positive") or 0),
-            "negative": int(q.get("total_negative") or 0),
-            "total": int(q.get("total_reviews") or 0),
-        }
+        total = int(summ.get("review_count") or 0)
+        pct = int(summ.get("percent_positive") or 0)
+        score = int(summ.get("review_score") or 0)
     except (TypeError, ValueError):
         return None
+    if total < 0 or not 0 <= pct <= 100:
+        return None
+    positive = round(total * pct / 100)
+    return {
+        "score": score,
+        "desc": str(summ.get("review_score_label") or "")[:60],
+        "positive": positive,
+        "negative": total - positive,
+        "total": total,
+    }
+
+
+def fetch_review_summaries(appids: list[int]) -> dict[int, dict | None]:
+    """여러 게임의 평가 요약을 공식 상점 API 한 번으로 받는다.
+
+    2026-10-28 무렵부터 store.steampowered.com/appreviews 가 모든 요청을 상점 첫 화면으로
+    302 리다이렉트한다(12/10 재확인). 같은 요약을 주는 공식 Web API 로 옮긴다.
+    등급 문구는 기존 저장값·REVIEW_LABELS 와 맞추려고 영어로 받는다.
+    """
+    ids = [int(a) for a in appids]
+    if not ids:
+        return {}
+    payload = {"ids": [{"appid": a} for a in ids],
+               "context": {"language": "english", "country_code": "KR"},
+               "data_request": {"include_reviews": True}}
+    data = _get_json(config.STORE_ITEMS_URL, {"input_json": json.dumps(payload)},
+                     delay=config.SIGNAL_REQUEST_DELAY)
+    out: dict[int, dict | None] = {a: None for a in ids}
+    items = ((data or {}).get("response") or {}).get("store_items") if isinstance(data, dict) else None
+    for item in items or []:
+        if isinstance(item, dict) and item.get("appid") in out:
+            out[item["appid"]] = _review_from_store_item(item)
+    return out
+
+
+def fetch_review_summary(appid: int) -> dict | None:
+    """리뷰 본문은 받지 않고 집계(등급·긍정·부정·총수)만."""
+    return fetch_review_summaries([appid]).get(int(appid))
 
 
 def fetch_recent_reviews(appid: int, now_ts: int | None = None,

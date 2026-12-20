@@ -577,6 +577,19 @@ dialog.dmedia-lightbox::backdrop{background:rgba(6,10,18,.84); backdrop-filter:b
 }
 .panel .sub{margin:0 0 13px; color:var(--ink-3); font-size:12.5px}
 .target-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.ts-list{display:grid; gap:8px; margin:0 0 12px}
+.ts-row{display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:9px 11px;
+  background:var(--surface-2); border:1px solid var(--line); border-radius:9px}
+.ts-row .ts-k{color:var(--ink-2); font-size:13px}
+.ts-row strong{margin-left:auto; font-size:14.5px}
+.ts-row .target-suggest{padding:7px 11px}
+.target-hint{margin:6px 0 0; color:var(--ink-2); font-size:13px; display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px}
+.target-hint strong{color:var(--ink)}
+.ts-inline{appearance:none; border:1px solid var(--brand); background:transparent; color:var(--brand);
+  border-radius:7px; padding:4px 9px; font:700 12.5px "Inter","Gothic A1",sans-serif; cursor:pointer}
+.ts-inline[aria-pressed="true"]{background:var(--brand-soft); border-color:transparent}
+.ts-inline:focus-visible{outline:2px solid var(--brand); outline-offset:1px}
+.target-hint .ts-where{color:var(--ink-3); font-size:11.5px}
 .target-input{
   flex:0 1 158px; min-width:0; padding:9px 10px; border-radius:9px;
   border:1px solid var(--line); background:var(--surface-2); color:var(--ink);
@@ -646,6 +659,18 @@ summary:focus-visible{outline:2px solid var(--brand); outline-offset:2px}
   .rail .ribbon{padding:2px 6px; font-size:11px}
   .rail .player-badge{padding:2px 6px; font-size:10px}
   .rail .wish{top:79px; right:8px; width:28px; height:28px; font-size:18px}
+  /* 휴대폰: 가격을 제목 바로 아래로 올려 첫 화면에서 보이게 한다(2026-11-30 개편안 3번).
+     '8,800원 -80% 44,000원'을 한 줄에 모으고, 같은 할인율을 표지에 한 번 더 쓰지 않는다.
+     짧은 제목도 두 줄 높이를 채우던 규칙은 풀어 빈 줄을 없앤다. */
+  .card .card-b > *{order:2}
+  .card .card-b > .name{order:0; min-height:0}
+  .card .card-b > .card-f{order:1; margin-top:0; padding-top:0; border-top:0;
+    justify-content:flex-start; align-items:baseline; gap:2px 7px}
+  .card .card-f > .price{display:contents}
+  .card .card-f .price .now{order:0; font-size:16px}
+  .card .card-f > .offtag{order:1}
+  .card .card-f .price .strike{order:2; display:inline}
+  .card:has(.card-f .offtag[class*="off-"]) .ribbon{display:none}
   section{margin-top:3.25rem}
   .lead{margin-top:16px}
   .lead h1{font-size:1.5rem; margin-bottom:6px}
