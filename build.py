@@ -4059,13 +4059,26 @@ def render_landing(spec, items, updated, freshness, *, number, total):
                 extra_head=extra_head)
 
 
-def build_sitemap(paths: list[str], updated: str) -> str:
+def content_lastmod(g: dict) -> str | None:
+    """상세 페이지 내용이 실제로 바뀐 마지막 날(YYYY-MM-DD). 근거가 없으면 None.
+
+    가격 행은 변동 때만 쌓이므로 두 번째 행부터가 '가격이 바뀐 날'이다.
+    첫 행은 관측을 시작한 날일 뿐이라 변경일로 쓰지 않는다."""
+    history = g.get("history") or []
+    dates = [g.get("content_changed_at") or "",
+             history[-1]["on_date"] if len(history) > 1 else ""]
+    return max(dates) or None
+
+
+def build_sitemap(paths: list[str], updated: str, lastmods: dict | None = None) -> str:
     if not config.SITE_URL:
         # 절대 URL 없이는 유효한 사이트맵을 만들 수 없다. 빈 파일보다 낫게 표시만 남긴다.
         return '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"></urlset>\n'
-    # 페이지별 주요 내용 변경일을 추적하기 전에는 선택 항목 lastmod를 생략한다.
+    # lastmod 는 변경일을 아는 페이지에만 넣는다. 빌드 날짜로 채우면 검색엔진이 믿지 않는다.
+    lastmods = lastmods or {}
     urls = "".join(
         f"  <url><loc>{esc(abs_url('/' if p == 'index.html' else p))}</loc>"
+        f"{'<lastmod>' + esc(lastmods[p]) + '</lastmod>' if lastmods.get(p) else ''}"
         f"<changefreq>daily</changefreq>"
         f"<priority>{'1.0' if p == 'index.html' else ('0.8' if '/' not in p else '0.6')}</priority>"
         f"</url>\n" for p in paths)
@@ -5603,18 +5616,27 @@ def main() -> int:
     # 성인 게임 상세는 만들되 사이트맵에 넣지 않는다 (검색에 내보내지 않음)
     shared = SharedScripts(config.SITE_DIR)
     related_index = RelatedIndex(games)
+    lastmods: dict[str, str | None] = {}
+    groups = {"pages": list(paths), "korean": [], "other": []}
     for g in games:
         rd = recent_drops_map.get(g["appid"])
         write(os.path.join("game", f"{g['appid']}.html"),
               shared.apply(build_detail(g, games, updated, freshness, recent_drop=rd, related_index=related_index)))
         if not g.get("adult"):
-            paths.append(f"game/{g['appid']}.html")
+            path = f"game/{g['appid']}.html"
+            paths.append(path)
+            lastmods[path] = content_lastmod(g)
+            groups["korean" if g.get("korean") else "other"].append(path)
     for g in software:
         text = shared.apply(build_detail(g, games, updated, freshness, related_index=related_index))
         write(os.path.join("game", f"{g['appid']}.html"),
               text.replace("<head>", '<head>\n<meta name="robots" content="noindex,follow">', 1))
 
-    write("sitemap.xml", build_sitemap(paths, updated))
+    # sitemap.xml 은 전체 목록 그대로 둔다(네이버 등 기존 제출분). 묶음 파일은 같은 주소를
+    # 나눠 담은 것으로, 서치콘솔에 따로 제출해 묶음별 색인 상태를 보는 용도다.
+    write("sitemap.xml", build_sitemap(paths, updated, lastmods))
+    for group, group_paths in groups.items():
+        write(f"sitemap-{group}.xml", build_sitemap(group_paths, updated, lastmods))
     write("robots.txt", build_robots())
     write("llms.txt", build_llms(games))
     # GitHub Pages 가 _ 로 시작하는 경로를 Jekyll 로 처리하지 않게

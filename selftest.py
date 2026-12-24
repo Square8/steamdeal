@@ -665,7 +665,14 @@ sm = open(sm_path, encoding="utf-8").read()
 idx2 = open(idx, encoding="utf-8").read()
 check("사이트맵 홈 대표 URL은 루트", "<loc>https://gamedil.com/</loc>" in sm and
       "https://gamedil.com/index.html" not in sm)
-check("사이트맵은 미확인 수정일을 출력하지 않는다", "<lastmod>" not in sm)
+check("사이트맵 수정일은 변경일을 아는 게임에만 넣는다 (홈·목록은 비움)",
+      re.search(r"game/730\.html</loc><lastmod>\d{4}-\d\d-\d\d</lastmod>", sm) is not None and
+      not re.search(r"<loc>https://gamedil\.com/(?!game/)[^<]*</loc><lastmod>", sm))
+_groups = {g: open(os.path.join(config.SITE_DIR, f"sitemap-{g}.xml"), encoding="utf-8").read()
+           for g in ("pages", "korean", "other")}
+check("묶음 사이트맵 3개를 합치면 전체 사이트맵과 같다",
+      sorted(u for t in _groups.values() for u in re.findall(r"<loc>(.*?)</loc>", t)) ==
+      sorted(re.findall(r"<loc>(.*?)</loc>", sm)))
 check("사이트맵에 랜딩 포함", "korean-demo.html" in sm)
 check("사이트맵에 게임 상세 포함", "game/730.html" in sm)
 check("성인 게임은 사이트맵에서 제외", "game/700.html" not in sm)

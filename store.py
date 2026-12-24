@@ -50,6 +50,9 @@ CREATE TABLE IF NOT EXISTS games (
     movie_webm    TEXT,
     movie_poster  TEXT,
     media_checked_at TEXT,
+    -- 상세 본문(이름·소개·출시·한국어 등)이 실제로 바뀐 날. 사이트맵 lastmod 의 근거다.
+    -- 이 칼럼이 생기기 전 변경은 알 수 없으므로 NULL 로 둔다.
+    content_changed_at TEXT,
     -- 가격을 '관측한' 첫/마지막 날. 가격 행은 변동 시에만 쌓기 때문에
     -- 관측 기간을 이력 행 개수로 셀 수 없다. 그래서 따로 기록한다.
     price_first   TEXT,
@@ -184,6 +187,7 @@ def _migrate(conn) -> None:
         "developer": "TEXT", "price_first": "TEXT", "price_last": "TEXT",
         "screenshots": "TEXT", "movie_mp4": "TEXT", "movie_webm": "TEXT",
         "movie_poster": "TEXT", "media_checked_at": "TEXT",
+        "content_changed_at": "TEXT",
     }
     for col, decl in add.items():
         if col not in have:
@@ -217,6 +221,23 @@ def is_relevant(app: dict, tag: str | None) -> bool:
                 or app.get("coming_soon") or tag)
 
 
+# 바뀌면 상세 페이지 본문이 달라지는 항목 (games 칼럼 -> 수집 결과 키).
+# 리뷰 수·동접·영상 주소처럼 늘 흔들리는 값은 넣지 않는다. lastmod 가 믿을 수 없게 된다.
+CONTENT_FIELDS = {
+    "name": "name", "app_type": "app_type", "description": "short_description",
+    "genres": "genres", "korean": "korean", "coming_soon": "coming_soon",
+    "release_text": "release_text", "release_date": "release_date",
+    "has_demo": "has_demo", "is_free": "is_free", "developer": "developer",
+}
+
+
+def content_changed(old, app: dict) -> bool:
+    """저장된 행과 새 수집 결과의 본문 항목이 다른가. 빈 값(NULL·''·0)은 같게 본다."""
+    def norm(v):
+        return str(int(v) if isinstance(v, bool) else v).strip() if v else ""
+    return any(norm(old[col]) != norm(app.get(key)) for col, key in CONTENT_FIELDS.items())
+
+
 def save(conn, app: dict, tag: str | None = None) -> bool:
     """저장했으면 True. 보관 대상이 아니면 아무것도 하지 않고 False.
 
@@ -224,19 +245,23 @@ def save(conn, app: dict, tag: str | None = None) -> bool:
     갱신 대상에는 tag 가 None 으로 오기 때문에(태그는 최초 발견 때만 붙는다),
     필터를 그대로 걸면 예전에 '신작'으로 들어온 게임이 갱신 때마다 튕겨서
     사이트에는 계속 보이는데 가격만 영원히 멈춘다. 실제로 66개가 그 상태였다."""
-    known = conn.execute("SELECT 1 FROM games WHERE appid=?",
-                         (app["appid"],)).fetchone() is not None
+    old = conn.execute(
+        f"SELECT {','.join(CONTENT_FIELDS)}, content_changed_at FROM games WHERE appid=?",
+        (app["appid"],)).fetchone()
+    known = old is not None
     if not known and not is_relevant(app, tag):
         return False
     today = datetime.now(timezone.utc).date().isoformat()
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    changed_at = today if not known or content_changed(old, app) else old["content_changed_at"]
     conn.execute(
         """INSERT INTO games (appid,name,app_type,tag,header_image,description,genres,
                               korean,coming_soon,release_text,release_date,
                               has_demo,demo_appid,is_free,adult,review_count,developer,
                               screenshots,movie_mp4,movie_webm,movie_poster,
-                              first_seen,last_seen,checked_at,media_checked_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                              first_seen,last_seen,checked_at,media_checked_at,
+                              content_changed_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
            ON CONFLICT(appid) DO UPDATE SET
              name=excluded.name, app_type=excluded.app_type,
              header_image=excluded.header_image, description=excluded.description,
@@ -250,6 +275,7 @@ def save(conn, app: dict, tag: str | None = None) -> bool:
              movie_webm=excluded.movie_webm, movie_poster=excluded.movie_poster,
              last_seen=excluded.last_seen, checked_at=excluded.checked_at,
              media_checked_at=excluded.media_checked_at,
+             content_changed_at=excluded.content_changed_at,
              -- 태그는 처음 발견된 것을 유지한다 (신작으로 잡힌 게 나중에 '할인'으로 덮이면
              -- 언제 새로 나왔는지 알 수 없게 되므로)
              tag=COALESCE(games.tag, excluded.tag)""",
@@ -260,7 +286,8 @@ def save(conn, app: dict, tag: str | None = None) -> bool:
          app.get("developer", ""),
          app.get("screenshots", ""), app.get("movie_mp4", ""),
          app.get("movie_webm", ""), app.get("movie_poster", ""),
-         today, today, today, app.get("media_checked_at") or now_iso),
+         today, today, today, app.get("media_checked_at") or now_iso,
+         changed_at),
     )
     # 가격이 있는 것만 이력에 남긴다 (무료/출시예정은 가격이 없다)
     if app["price_final"] > 0:
