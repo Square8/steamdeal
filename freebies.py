@@ -23,6 +23,8 @@ HTTP_HEADERS = {
 
 _UUID_RE = re.compile(r"^[0-9a-f]{32}$", re.I)
 _EPIC_SKIP_OFFER_TYPES = {"DLC", "ADD_ON", "VIRTUAL_CURRENCY", "SEASON_PASS", "DEMO"}
+_EPIC_SLUG_RE = re.compile(r"\w[\w./-]*")      # 비어 있는 슬러그가 문자열 "[]" 로 오기도 한다
+_EPIC_TEST_SELLERS = {"epic dev test account"}   # 미스터리 배포용 임시 상품의 판매자명
 
 
 def _clean_text(raw: str | None, limit: int = 220) -> str:
@@ -52,6 +54,19 @@ def _parse_float(raw) -> float | None:
         return None
 
 
+def _is_epic_mystery(elem: dict) -> bool:
+    """정가가 0으로 내려오는 미스터리 무료 배포용 임시 상품인가.
+
+    연말 미스터리 배포는 공개 뒤에도 원래 게임이 아닌 임시 상품으로 와서 정가가 0이다.
+    상시 무료 게임과는 에픽이 붙인 freegames/vaulted 분류로 구분한다.
+    (상점 페이지·가격 조회는 자동 접속을 막아 정가를 따로 확인할 수 없다.)"""
+    total_price = (elem.get("price") or {}).get("totalPrice") or {}
+    if total_price.get("originalPrice") != 0:
+        return False
+    return any(isinstance(c, dict) and c.get("path") == "freegames/vaulted"
+               for c in (elem.get("categories") or []))
+
+
 def _epic_url(elem: dict) -> str:
     offer_type = str(elem.get("offerType") or "").upper()
     prefix = "bundles" if offer_type == "BUNDLE" else "p"
@@ -68,11 +83,13 @@ def _epic_url(elem: dict) -> str:
     if isinstance(ps, str) and ps.strip():
         candidates.append(re.sub(r"/home$", "", ps.strip()))
     us = elem.get("urlSlug")
-    if isinstance(us, str) and us.strip() and not _UUID_RE.fullmatch(us.strip()):
+    # 미스터리 임시 상품의 urlSlug(holidaysale-mysterygame8-2026)는 상점 주소가 아니다.
+    if (isinstance(us, str) and us.strip() and not _UUID_RE.fullmatch(us.strip())
+            and not _is_epic_mystery(elem)):
         candidates.append(re.sub(r"/home$", "", us.strip()))
     for c in candidates:
         slug = c.strip().strip("/")
-        if slug and not _UUID_RE.fullmatch(slug):
+        if _EPIC_SLUG_RE.fullmatch(slug) and not _UUID_RE.fullmatch(slug):
             return f"https://store.epicgames.com/ko/{prefix}/{slug}"
     return "https://store.epicgames.com/ko/free-games"
 
@@ -136,7 +153,8 @@ def parse_epic_freebies(payload: dict, now: datetime | None = None,
         fmt_price = total_price.get("fmtPrice") or {}
         orig_krw = int(total_price.get("originalPrice") or 0)
         disc_krw = total_price.get("discountPrice")
-        orig_text = str(fmt_price.get("originalPrice") or "").strip()
+        # 정가를 모르면(0) 비워 둔다. 그대로 쓰면 카드에 '0 → 0원'으로 나온다.
+        orig_text = str(fmt_price.get("originalPrice") or "").strip() if orig_krw > 0 else ""
         if not orig_text and orig_krw > 0:
             orig_text = f"₩{orig_krw:,}"
 
@@ -153,7 +171,7 @@ def parse_epic_freebies(payload: dict, now: datetime | None = None,
                 continue
             if sdt is not None and sdt > now_dt:
                 continue
-            if disc_krw != 0 or orig_krw <= 0:
+            if disc_krw != 0 or (orig_krw <= 0 and not _is_epic_mystery(elem)):
                 continue
             matched_status = "active"
             start_iso = sdt.isoformat(timespec="seconds") if sdt else None
@@ -181,7 +199,12 @@ def parse_epic_freebies(payload: dict, now: datetime | None = None,
             continue
         seen_ids.add(fid)
 
-        seller = elem.get("seller") or {}
+        seller_name = str((elem.get("seller") or {}).get("name") or "").strip()
+        if seller_name.lower() in _EPIC_TEST_SELLERS:
+            seller_name = ""
+        description = _clean_text(elem.get("description"), 180)
+        if description == title:                 # 임시 상품은 설명 칸에 제목만 들어 있다
+            description = ""
         out.append({
             "id": fid,
             "store": "epic",
@@ -189,8 +212,8 @@ def parse_epic_freebies(payload: dict, now: datetime | None = None,
             "title": title,
             "url": _epic_url(elem),
             "image_url": _epic_image(elem),
-            "description": _clean_text(elem.get("description"), 180),
-            "developer": str(seller.get("name") or "").strip()[:100],
+            "description": description,
+            "developer": seller_name[:100],
             "genres": "",
             "original_price": orig_krw,
             "original_price_text": orig_text,
